@@ -12,6 +12,8 @@ import '../inventory/inventory_screen.dart';
 import '../modules/module_screen.dart';
 import '../pos/pos_screen.dart';
 import '../purchasing/purchasing_screen.dart';
+import '../reports/notifications_screen.dart';
+import '../reports/reports_screen.dart';
 import 'posly_modules.dart';
 
 class PoslyShell extends StatefulWidget {
@@ -42,6 +44,8 @@ class _PoslyShellState extends State<PoslyShell> {
 
   int get _complianceIndex => poslyModules.length + 1;
 
+  int get _notificationsIndex => poslyModules.length + 2;
+
   bool _canSee(PoslyModule module) =>
       widget.auth.isDemo ||
       widget.auth.permissions.isEmpty ||
@@ -55,6 +59,7 @@ class _PoslyShellState extends State<PoslyShell> {
   String get _title {
     if (_selectedIndex == 0) return 'Inicio';
     if (_selectedIndex == _complianceIndex) return 'Cumplimiento';
+    if (_selectedIndex == _notificationsIndex) return 'Notificaciones';
     final moduleIndex = _selectedIndex - 1;
     if (moduleIndex < 0 || moduleIndex >= poslyModules.length) return 'Inicio';
     return poslyModules[moduleIndex].title;
@@ -211,6 +216,12 @@ class _PoslyShellState extends State<PoslyShell> {
                   index: _complianceIndex,
                   title: 'Cumplimiento',
                   icon: Icons.fact_check_outlined,
+                  isDrawer: isDrawer,
+                ),
+                _navigationTile(
+                  index: _notificationsIndex,
+                  title: 'Notificaciones',
+                  icon: Icons.notifications_none_rounded,
                   isDrawer: isDrawer,
                 ),
               ],
@@ -435,6 +446,13 @@ class _PoslyShellState extends State<PoslyShell> {
   Widget _selectedPage() {
     if (_selectedIndex == 0) return _dashboardPage();
     if (_selectedIndex == _complianceIndex) return const ComplianceScreen();
+    if (_selectedIndex == _notificationsIndex) {
+      return NotificationsScreen(
+        api: widget.api,
+        token: widget.auth.accessToken,
+        isDemo: widget.auth.isDemo,
+      );
+    }
 
     final moduleIndex = _selectedIndex - 1;
     if (moduleIndex < 0 || moduleIndex >= poslyModules.length) {
@@ -444,6 +462,20 @@ class _PoslyShellState extends State<PoslyShell> {
     final module = poslyModules[moduleIndex];
     if (!_canSee(module)) {
       return _NoAccessScreen(onBack: () => setState(() => _selectedIndex = 0));
+    }
+
+    if (module.endpoints.any(
+      (endpoint) => endpoint.path.startsWith('reports/'),
+    )) {
+      final contextKey =
+          '${widget.auth.activeBusiness?.id}-${widget.auth.activeBranch?.id}';
+      return ReportsScreen(
+        key: ValueKey('reports-$contextKey'),
+        api: widget.api,
+        token: widget.auth.accessToken,
+        isDemo: widget.auth.isDemo,
+        permissions: widget.auth.permissions,
+      );
     }
 
     if (module.endpoints.any((endpoint) => endpoint.path == 'sales')) {
