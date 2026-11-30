@@ -208,6 +208,37 @@ void main() {
       expect(data, isNull);
     });
 
+    test('uploadFile envía multipart y devuelve data', () async {
+      late http.Request captured;
+      final client = MockClient((request) async {
+        captured = request;
+        return http.Response(
+          jsonEncode({
+            'data': {'photo_path': 'waste/foto.jpg'},
+          }),
+          201,
+        );
+      });
+
+      final api = ApiClient(client: client, baseUrl: 'https://posly.test');
+      api.context.businessId = 'business-1';
+      final result = await api.uploadFile(
+        'inventory/waste/photo',
+        bytes: const [1, 2, 3],
+        filename: 'foto.jpg',
+        token: 'token-1',
+      );
+
+      expect(captured.method, 'POST');
+      expect(
+        captured.url.toString(),
+        'https://posly.test/api/v1/inventory/waste/photo',
+      );
+      expect(captured.headers['content-type'], contains('multipart/form-data'));
+      expect(captured.headers['X-Business-Id'], 'business-1');
+      expect(result.data, {'photo_path': 'waste/foto.jpg'});
+    });
+
     test('exige API_BASE_URL cuando no está configurada', () async {
       final api = ApiClient(
         client: MockClient((_) async => http.Response('', 200)),

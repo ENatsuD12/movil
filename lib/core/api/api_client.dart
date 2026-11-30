@@ -164,6 +164,86 @@ class ApiClient {
     return result.data;
   }
 
+  Future<ApiResult> uploadFile(
+    String path, {
+    required List<int> bytes,
+    required String filename,
+    String field = 'photo',
+    String? token,
+    String? idempotencyKey,
+    ApiContext? contextOverride,
+  }) async {
+    final base = baseUrl;
+    if (base.isEmpty) {
+      throw const ApiException(
+        'Configura API_BASE_URL para conectar con el backend Laravel.',
+      );
+    }
+
+    final uri = Uri.parse('$base/${path.replaceFirst(RegExp(r'^/+'), '')}');
+    final activeContext = contextOverride ?? context;
+    final request = http.MultipartRequest('POST', uri)
+      ..headers.addAll({
+        'Accept': 'application/json',
+        if (token != null) 'Authorization': 'Bearer $token',
+        if (activeContext.businessId != null)
+          'X-Business-Id': activeContext.businessId!,
+        if (activeContext.branchId != null)
+          'X-Branch-Id': activeContext.branchId!,
+        if (activeContext.deviceKey != null)
+          'X-Device-Key': activeContext.deviceKey!,
+        'X-Idempotency-Key': ?idempotencyKey,
+      })
+      ..files.add(
+        http.MultipartFile.fromBytes(field, bytes, filename: filename),
+      );
+
+    try {
+      final streamed = await _client.send(request).timeout(_timeout);
+      final response = await http.Response.fromStream(streamed);
+      isOnline.value = true;
+
+      final dynamic decoded;
+      if (response.body.isEmpty) {
+        decoded = null;
+      } else {
+        try {
+          decoded = jsonDecode(response.body);
+        } on FormatException {
+          throw ApiException(
+            'El servidor respondió con un formato que no es JSON.',
+            statusCode: response.statusCode,
+          );
+        }
+      }
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        if (response.statusCode == 401) onUnauthorized?.call();
+        throw _exceptionFrom(decoded, response.statusCode);
+      }
+
+      if (decoded is Map<String, dynamic>) {
+        final meta = decoded['meta'];
+        return ApiResult(
+          data: decoded.containsKey('data') ? decoded['data'] : decoded,
+          meta: meta is Map<String, dynamic> ? meta : null,
+          raw: decoded,
+        );
+      }
+      return ApiResult(data: decoded);
+    } on http.ClientException {
+      isOnline.value = false;
+      throw const ApiException(
+        'No se pudo conectar con el servidor. Revisa la URL y tu conexión.',
+      );
+    } on TimeoutException {
+      isOnline.value = false;
+      throw const ApiException(
+        'La solicitud tardó demasiado. Intenta de nuevo.',
+      );
+    }
+  }
+
   Future<ApiResult> request(
     String method,
     String path, {

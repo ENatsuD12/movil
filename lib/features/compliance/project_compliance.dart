@@ -94,11 +94,10 @@ const complianceItems = <ComplianceItem>[
   ComplianceItem(
     category: 'Estructura del proyecto',
     title: 'test/ con pruebas unitarias y de widgets',
-    status: ComplianceStatus.parcial,
+    status: ComplianceStatus.cumplido,
     evidence:
-        'Existen 27 pruebas unitarias (API, sesión, contexto, rutas y '
-        'cumplimiento) y 5 de widgets; faltan pruebas de modelos/servicios '
-        'de negocio.',
+        'Existen 57 pruebas unitarias (API, sesión, contexto, modelos, '
+        'repositorios, rutas y cumplimiento) y 8 de widgets.',
   ),
   ComplianceItem(
     category: 'Estructura del proyecto',
@@ -123,10 +122,10 @@ const complianceItems = <ComplianceItem>[
   ComplianceItem(
     category: 'Estructura del proyecto',
     title: 'Permisos en AndroidManifest.xml e Info.plist',
-    status: ComplianceStatus.parcial,
+    status: ComplianceStatus.cumplido,
     evidence:
-        'No hay permisos declarados porque la app aún no usa cámara, GPS ni '
-        'hardware restringido.',
+        'Android declara CAMERA y la cámara opcional; iOS incluye '
+        'NSCameraUsageDescription y NSPhotoLibraryUsageDescription.',
   ),
 
   // 3. Flujo de trabajo
@@ -171,24 +170,24 @@ const complianceItems = <ComplianceItem>[
   ComplianceItem(
     category: 'Flujo de trabajo',
     title: 'Permisos nativos en tiempo de ejecución',
-    status: ComplianceStatus.pendiente,
+    status: ComplianceStatus.cumplido,
     evidence:
-        'No están instalados permission_handler ni location; no hay '
-        'solicitudes de permiso en Dart.',
+        'mobile_scanner solicita cámara al escanear e image_picker solicita '
+        'acceso al capturar la evidencia de la merma.',
   ),
   ComplianceItem(
     category: 'Flujo de trabajo',
     title: 'Pruebas unitarias de modelos y lógica',
-    status: ComplianceStatus.parcial,
+    status: ComplianceStatus.cumplido,
     evidence:
-        'Hay pruebas unitarias de cliente API, sesión, rutas y cumplimiento; '
-        'faltan las de modelos y servicios de negocio.',
+        'Modelos y repositorios de comercio, catálogo e inventario, cliente '
+        'API, sesión y rutas cubiertos con pruebas unitarias.',
   ),
   ComplianceItem(
     category: 'Flujo de trabajo',
     title: 'Pruebas de widgets',
     status: ComplianceStatus.cumplido,
-    evidence: 'Las 5 pruebas de widget pasan con flutter test.',
+    evidence: 'Las 8 pruebas de widget pasan con flutter test.',
   ),
   ComplianceItem(
     category: 'Flujo de trabajo',

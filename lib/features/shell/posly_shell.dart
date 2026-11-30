@@ -5,9 +5,12 @@ import '../../core/api/api_client.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/auth_session.dart';
 import '../../shared/posly_brand_mark.dart';
+import '../catalog/catalog_screen.dart';
 import '../compliance/compliance_screen.dart';
 import '../dashboard/dashboard_screen.dart';
+import '../inventory/inventory_screen.dart';
 import '../modules/module_screen.dart';
+import '../pos/pos_screen.dart';
 import 'posly_modules.dart';
 
 class PoslyShell extends StatefulWidget {
@@ -440,6 +443,44 @@ class _PoslyShellState extends State<PoslyShell> {
     final module = poslyModules[moduleIndex];
     if (!_canSee(module)) {
       return _NoAccessScreen(onBack: () => setState(() => _selectedIndex = 0));
+    }
+
+    if (module.endpoints.any((endpoint) => endpoint.path == 'sales')) {
+      final contextKey =
+          '${widget.auth.activeBusiness?.id}-${widget.auth.activeBranch?.id}';
+      return PosScreen(
+        key: ValueKey('pos-$contextKey'),
+        api: widget.api,
+        token: widget.auth.accessToken,
+        isDemo: widget.auth.isDemo,
+        permissions: widget.auth.permissions,
+      );
+    }
+
+    if (module.endpoints.any((endpoint) => endpoint.path == 'products')) {
+      final contextKey =
+          '${widget.auth.activeBusiness?.id}-${widget.auth.activeBranch?.id}';
+      return CatalogScreen(
+        key: ValueKey('catalog-$contextKey'),
+        api: widget.api,
+        token: widget.auth.accessToken,
+        isDemo: widget.auth.isDemo,
+        permissions: widget.auth.permissions,
+      );
+    }
+
+    if (module.endpoints.any((endpoint) => endpoint.path == 'inventory')) {
+      final contextKey =
+          '${widget.auth.activeBusiness?.id}-${widget.auth.activeBranch?.id}';
+      return InventoryScreen(
+        key: ValueKey('inventory-$contextKey'),
+        api: widget.api,
+        token: widget.auth.accessToken,
+        isDemo: widget.auth.isDemo,
+        permissions: widget.auth.permissions,
+        currentBranchId: widget.auth.activeBranch?.id,
+        currentBranchName: widget.auth.branchName,
+      );
     }
 
     return ModuleScreen(
