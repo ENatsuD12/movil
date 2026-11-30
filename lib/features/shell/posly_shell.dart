@@ -11,6 +11,7 @@ import '../dashboard/dashboard_screen.dart';
 import '../inventory/inventory_screen.dart';
 import '../modules/module_screen.dart';
 import '../pos/pos_screen.dart';
+import '../purchasing/purchasing_screen.dart';
 import 'posly_modules.dart';
 
 class PoslyShell extends StatefulWidget {
@@ -480,6 +481,21 @@ class _PoslyShellState extends State<PoslyShell> {
         permissions: widget.auth.permissions,
         currentBranchId: widget.auth.activeBranch?.id,
         currentBranchName: widget.auth.branchName,
+      );
+    }
+
+    if (module.endpoints.any(
+      (endpoint) =>
+          endpoint.path == 'purchases' || endpoint.path == 'suppliers',
+    )) {
+      final contextKey =
+          '${widget.auth.activeBusiness?.id}-${widget.auth.activeBranch?.id}';
+      return PurchasingScreen(
+        key: ValueKey('purchasing-$contextKey'),
+        api: widget.api,
+        token: widget.auth.accessToken,
+        isDemo: widget.auth.isDemo,
+        permissions: widget.auth.permissions,
       );
     }
 
