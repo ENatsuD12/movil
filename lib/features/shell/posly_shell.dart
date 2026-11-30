@@ -10,6 +10,8 @@ import '../compliance/compliance_screen.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../inventory/inventory_screen.dart';
 import '../modules/module_screen.dart';
+import '../offline/offline_screen.dart';
+import '../offline/offline_sync_service.dart';
 import '../orders/orders_screen.dart';
 import '../pos/pos_screen.dart';
 import '../purchasing/purchasing_screen.dart';
@@ -23,11 +25,13 @@ class PoslyShell extends StatefulWidget {
     required this.api,
     required this.onToggleTheme,
     required this.isDarkMode,
+    this.offline,
     super.key,
   });
 
   final AuthController auth;
   final ApiClient api;
+  final OfflineSyncService? offline;
   final VoidCallback onToggleTheme;
   final bool isDarkMode;
 
@@ -47,6 +51,8 @@ class _PoslyShellState extends State<PoslyShell> {
 
   int get _notificationsIndex => poslyModules.length + 2;
 
+  int get _syncIndex => poslyModules.length + 3;
+
   bool _canSee(PoslyModule module) =>
       widget.auth.isDemo ||
       widget.auth.permissions.isEmpty ||
@@ -61,6 +67,7 @@ class _PoslyShellState extends State<PoslyShell> {
     if (_selectedIndex == 0) return 'Inicio';
     if (_selectedIndex == _complianceIndex) return 'Cumplimiento';
     if (_selectedIndex == _notificationsIndex) return 'Notificaciones';
+    if (_selectedIndex == _syncIndex) return 'Sincronización';
     final moduleIndex = _selectedIndex - 1;
     if (moduleIndex < 0 || moduleIndex >= poslyModules.length) return 'Inicio';
     return poslyModules[moduleIndex].title;
@@ -223,6 +230,12 @@ class _PoslyShellState extends State<PoslyShell> {
                   index: _notificationsIndex,
                   title: 'Notificaciones',
                   icon: Icons.notifications_none_rounded,
+                  isDrawer: isDrawer,
+                ),
+                _navigationTile(
+                  index: _syncIndex,
+                  title: 'Sincronización',
+                  icon: Icons.sync_rounded,
                   isDrawer: isDrawer,
                 ),
               ],
@@ -454,6 +467,15 @@ class _PoslyShellState extends State<PoslyShell> {
         isDemo: widget.auth.isDemo,
       );
     }
+    if (_selectedIndex == _syncIndex) {
+      return SyncScreen(
+        api: widget.api,
+        token: widget.auth.accessToken,
+        isDemo: widget.auth.isDemo,
+        permissions: widget.auth.permissions,
+        sync: widget.offline,
+      );
+    }
 
     final moduleIndex = _selectedIndex - 1;
     if (moduleIndex < 0 || moduleIndex >= poslyModules.length) {
@@ -488,6 +510,7 @@ class _PoslyShellState extends State<PoslyShell> {
         token: widget.auth.accessToken,
         isDemo: widget.auth.isDemo,
         permissions: widget.auth.permissions,
+        offline: widget.offline,
       );
     }
 

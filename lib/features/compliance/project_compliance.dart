@@ -96,8 +96,8 @@ const complianceItems = <ComplianceItem>[
     title: 'test/ con pruebas unitarias y de widgets',
     status: ComplianceStatus.cumplido,
     evidence:
-        'Existen 85 pruebas unitarias (API, sesión, contexto, modelos, '
-        'repositorios, rutas y cumplimiento) y 12 de widgets.',
+        'Existen 90 pruebas unitarias (API, sesión, contexto, modelos, '
+        'repositorios, offline, rutas y cumplimiento) y 13 de widgets.',
   ),
   ComplianceItem(
     category: 'Estructura del proyecto',
@@ -187,7 +187,7 @@ const complianceItems = <ComplianceItem>[
     category: 'Flujo de trabajo',
     title: 'Pruebas de widgets',
     status: ComplianceStatus.cumplido,
-    evidence: 'Las 12 pruebas de widget pasan con flutter test.',
+    evidence: 'Las 13 pruebas de widget pasan con flutter test.',
   ),
   ComplianceItem(
     category: 'Flujo de trabajo',
@@ -216,10 +216,10 @@ const complianceItems = <ComplianceItem>[
   ComplianceItem(
     category: 'Seguridad y datos',
     title: 'Cifrado de base de datos local y caché',
-    status: ComplianceStatus.pendiente,
+    status: ComplianceStatus.cumplido,
     evidence:
-        'No hay persistencia local (Hive cifrada u otra) ni limpieza de '
-        'caché.',
+        'Hive AES-256 para cola, asignaciones, dispositivo y caché; la llave '
+        'se guarda en flutter_secure_storage.',
   ),
   ComplianceItem(
     category: 'Seguridad y datos',

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
 import '../commerce/commerce_repository.dart';
+import '../offline/offline_sync_service.dart';
 import 'pos_cash_tab.dart';
 import 'pos_customers_tab.dart';
 import 'pos_history_tab.dart';
@@ -14,6 +15,7 @@ class PosScreen extends StatefulWidget {
     required this.token,
     required this.isDemo,
     required this.permissions,
+    this.offline,
     super.key,
   });
 
@@ -21,6 +23,7 @@ class PosScreen extends StatefulWidget {
   final String? token;
   final bool isDemo;
   final Set<String> permissions;
+  final OfflineSyncService? offline;
 
   @override
   State<PosScreen> createState() => _PosScreenState();
@@ -102,6 +105,7 @@ class _PosScreenState extends State<PosScreen>
                 repository: _repository,
                 isDemo: widget.isDemo,
                 permissions: widget.permissions,
+                offline: widget.offline,
                 onSaleCompleted: () {
                   _historyKey.currentState?.reload();
                   _cashKey.currentState?.reload();

@@ -7,6 +7,7 @@ import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
 import '../commerce/commerce_models.dart';
 import '../commerce/commerce_repository.dart';
+import '../offline/offline_sync_service.dart';
 import 'pos_demo_data.dart';
 import 'pos_shared.dart';
 
@@ -15,6 +16,7 @@ class PosSaleTab extends StatefulWidget {
     required this.repository,
     required this.isDemo,
     required this.permissions,
+    this.offline,
     this.onSaleCompleted,
     super.key,
   });
@@ -22,6 +24,7 @@ class PosSaleTab extends StatefulWidget {
   final CommerceRepository repository;
   final bool isDemo;
   final Set<String> permissions;
+  final OfflineSyncService? offline;
   final VoidCallback? onSaleCompleted;
 
   @override
@@ -242,7 +245,9 @@ class _PosSaleTabState extends State<PosSaleTab> {
       return;
     }
 
-    if (!widget.isDemo) {
+    final isOffline = widget.offline != null && !widget.offline!.online.value;
+
+    if (!widget.isDemo && !isOffline) {
       try {
         final session = await widget.repository.fetchCashSession();
         if (!mounted) return;
@@ -258,6 +263,11 @@ class _PosSaleTabState extends State<PosSaleTab> {
         if (mounted) posSnack(context, error.message, error: true);
         return;
       }
+    }
+
+    if (isOffline) {
+      await _queueOfflineSale(received, isCredit);
+      return;
     }
 
     setState(() => _submitting = true);
@@ -300,10 +310,77 @@ class _PosSaleTabState extends State<PosSaleTab> {
       });
       widget.onSaleCompleted?.call();
     } on ApiException catch (error) {
+      final networkFailure =
+          error.message.contains('conectar') ||
+          error.message.contains('tardó demasiado');
+      if (widget.offline != null && networkFailure) {
+        await _queueOfflineSale(received, isCredit);
+        return;
+      }
       if (mounted) posSnack(context, error.message, error: true);
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
+  }
+
+  Future<bool> _queueOfflineSale(double? received, bool isCredit) async {
+    final offline = widget.offline;
+    if (offline == null) return false;
+
+    final operation = await offline.queueSale(
+      items: [
+        for (final line in _cart)
+          {'product_id': line.product.id, 'quantity': line.quantity.toString()},
+      ],
+      paymentMethodId: _paymentMethodId!,
+      receivedAmount: received,
+      customerId: _customerId,
+    );
+
+    if (operation == null) {
+      if (mounted) {
+        posSnack(
+          context,
+          'No se pudo guardar la venta offline. Registra el dispositivo y '
+          'una asignación de stock cuando tengas conexión.',
+          error: true,
+        );
+      }
+      return false;
+    }
+
+    final result = SaleResult(
+      saleId: operation.id,
+      saleNumber: 'OFF-${operation.id.substring(0, 8).toUpperCase()}',
+      total: _estimatedTotal,
+      paidAmount: received ?? _estimatedTotal,
+      creditAmount: isCredit
+          ? _estimatedTotal - (received ?? _estimatedTotal)
+          : 0,
+      receivedAmount: received ?? _estimatedTotal,
+      changeAmount: received != null && received > _estimatedTotal
+          ? received - _estimatedTotal
+          : 0,
+      paymentMethodName: _methodName(),
+      warnings: const [
+        'Venta guardada sin conexión. Se sincronizará al reconectar.',
+      ],
+    );
+
+    if (!mounted) return false;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _SaleResultDialog(result: result),
+    );
+    if (!mounted) return false;
+    setState(() {
+      _cart.clear();
+      _receivedController.clear();
+      _customerId = null;
+      _idempotencyKey = const Uuid().v4();
+    });
+    widget.onSaleCompleted?.call();
+    return true;
   }
 
   String? _methodName() {
