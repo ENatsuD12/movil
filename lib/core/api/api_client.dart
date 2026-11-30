@@ -60,6 +60,7 @@ class ApiClient {
     String? baseUrl,
     ApiContext? context,
     this.onUnauthorized,
+    this.requireHttps = kReleaseMode,
   }) : _client = client ?? http.Client(),
        _baseUrlOverride = baseUrl,
        context = context ?? ApiContext();
@@ -71,6 +72,9 @@ class ApiClient {
   final http.Client _client;
   final String? _baseUrlOverride;
   final ApiContext context;
+
+  /// En builds de release solo se permite HTTPS.
+  final bool requireHttps;
 
   /// Se invoca una sola vez cuando la API responde 401 en una petición
   /// autenticada, para que la app limpie la sesión y vuelva al login.
@@ -181,6 +185,11 @@ class ApiClient {
     }
 
     final uri = Uri.parse('$base/${path.replaceFirst(RegExp(r'^/+'), '')}');
+    if (requireHttps && uri.scheme != 'https') {
+      throw const ApiException(
+        'La app de producción requiere una conexión HTTPS.',
+      );
+    }
     final activeContext = contextOverride ?? context;
     final request = http.MultipartRequest('POST', uri)
       ..headers.addAll({
@@ -271,6 +280,12 @@ class ApiClient {
     } on FormatException {
       throw const ApiException(
         'API_BASE_URL debe ser una URL HTTP o HTTPS válida.',
+      );
+    }
+
+    if (requireHttps && uri.scheme != 'https') {
+      throw const ApiException(
+        'La app de producción requiere una conexión HTTPS.',
       );
     }
 

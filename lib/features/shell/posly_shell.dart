@@ -4,6 +4,7 @@ import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/auth_session.dart';
+import '../../core/security/security_service.dart';
 import '../../shared/posly_brand_mark.dart';
 import '../catalog/catalog_screen.dart';
 import '../compliance/compliance_screen.dart';
@@ -155,10 +156,50 @@ class _PoslyShellState extends State<PoslyShell> {
               child: SafeArea(child: _navigationPanel(isDrawer: true)),
             ),
       bottomNavigationBar: _isCompact ? _bottomNavigation() : null,
-      body: Row(
+      body: Column(
         children: [
-          if (_isWide) SizedBox(width: 264, child: _navigationPanel()),
-          Expanded(child: _selectedPage()),
+          ValueListenableBuilder<bool>(
+            valueListenable: SecurityService.compromised,
+            builder: (context, compromised, _) {
+              if (!compromised) return const SizedBox.shrink();
+              return Container(
+                width: double.infinity,
+                color: const Color(0xFFEF4444).withValues(alpha: 0.12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                child: const Row(
+                  children: [
+                    Icon(
+                      Icons.security_rounded,
+                      color: Color(0xFFEF4444),
+                      size: 18,
+                    ),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Dispositivo comprometido (root/jailbreak). '
+                        'La información puede estar expuesta.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          Expanded(
+            child: Row(
+              children: [
+                if (_isWide) SizedBox(width: 264, child: _navigationPanel()),
+                Expanded(child: _selectedPage()),
+              ],
+            ),
+          ),
         ],
       ),
     );

@@ -256,5 +256,24 @@ void main() {
         ),
       );
     });
+
+    test('en release exige HTTPS', () async {
+      final api = ApiClient(
+        client: MockClient((_) async => http.Response('', 200)),
+        baseUrl: 'http://posly.test',
+        requireHttps: true,
+      );
+
+      await expectLater(
+        api.getJson('products'),
+        throwsA(
+          isA<ApiException>().having(
+            (error) => error.message,
+            'message',
+            contains('HTTPS'),
+          ),
+        ),
+      );
+    });
   });
 }
