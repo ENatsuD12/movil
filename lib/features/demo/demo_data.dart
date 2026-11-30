@@ -31,13 +31,13 @@ List<Map<String, Object>> demoRowsFor(String endpoint) {
       {'Categoría': 'Bebidas', 'Productos': 32},
       {'Categoría': 'Lácteos', 'Productos': 16},
     ],
-    'price-rules' => [
-      {'Producto': 'Leche entera 1 L', 'Precio': '\$28.00'},
-      {'Producto': 'Arroz 1 kg', 'Precio': '\$32.50'},
+    'price-lists' => [
+      {'Lista': 'Precio general', 'Moneda': 'MXN', 'Estado': 'Activa'},
+      {'Lista': 'Mayoreo', 'Moneda': 'MXN', 'Estado': 'Activa'},
     ],
-    'promotions' => [
-      {'Promoción': '2 refrescos por \$35', 'Estado': 'Activa'},
-      {'Promoción': '10% en galletas', 'Estado': 'Activa'},
+    'tax-profiles' => [
+      {'Perfil': 'IVA 16%', 'Tasa': '16%', 'Estado': 'Activo'},
+      {'Perfil': 'Tasa 0%', 'Tasa': '0%', 'Estado': 'Activo'},
     ],
     'inventory' => [
       {'Producto': 'Leche entera 1 L', 'Existencia': 24, 'Mínimo': 10},
@@ -57,42 +57,80 @@ List<Map<String, Object>> demoRowsFor(String endpoint) {
       {'Método': 'Efectivo', 'Estado': 'Activo'},
       {'Método': 'Tarjeta', 'Estado': 'Activo'},
     ],
-    'returns' => [
-      {'Folio': 'D-008', 'Motivo': 'Producto dañado', 'Estado': 'Revisada'},
-    ],
-    'cancellations' => [
+    'cash/sessions/current' => [
       {
-        'Folio': 'V-1038',
-        'Motivo': 'Captura incorrecta',
-        'Estado': 'Cancelada',
+        'Caja': 'Caja principal',
+        'Turno': 'Abierto',
+        'Fondo': '\$1,000.00',
+        'Esperado': '\$1,320.00',
       },
     ],
-    'cash-sessions' => [
-      {'Caja': 'Caja principal', 'Estado': 'Abierta', 'Fondo': '\$1,000.00'},
-    ],
-    'cash-movements' => [
+    'cash/movements' => [
       {'Movimiento': 'Fondo inicial', 'Monto': '\$1,000.00'},
       {'Movimiento': 'Retiro', 'Monto': '\$200.00'},
     ],
     'customers' => [
-      {'Cliente': 'María López', 'Teléfono': '555 010 2040'},
-      {'Cliente': 'Carlos Ruiz', 'Teléfono': '555 010 2078'},
+      {
+        'Cliente': 'María López',
+        'Teléfono': '555 010 2040',
+        'Saldo': '\$320.00',
+      },
+      {
+        'Cliente': 'Carlos Ruiz',
+        'Teléfono': '555 010 2078',
+        'Saldo': '\$185.00',
+      },
     ],
-    'credit-accounts' => [
-      {'Cliente': 'María López', 'Saldo': '\$320.00'},
-      {'Cliente': 'Carlos Ruiz', 'Saldo': '\$185.00'},
+    'suppliers' => [
+      {'Proveedor': 'Distribuidora del Norte', 'Contacto': '555 100 3000'},
+      {'Proveedor': 'Lácteos Central', 'Contacto': '555 100 4050'},
     ],
-    'credits' => [
-      {'Cliente': 'María López', 'Total': '\$320.00', 'Estado': 'Pendiente'},
+    'supplier-visits' => [
+      {
+        'Proveedor': 'Distribuidora del Norte',
+        'Día': 'Martes',
+        'Horario': '09:00–11:00',
+      },
+      {
+        'Proveedor': 'Lácteos Central',
+        'Día': 'Jueves',
+        'Horario': '10:00–12:00',
+      },
     ],
-    'payments' => [
-      {'Cliente': 'Carlos Ruiz', 'Abono': '\$100.00', 'Fecha': 'Hoy'},
+    'purchases' => [
+      {
+        'Compra': 'C-20261127-01',
+        'Proveedor': 'Distribuidora del Norte',
+        'Total': '\$4,250.00',
+      },
     ],
-    'returnable-containers' => [
-      {'Envase': 'Garrafa 20 L', 'En tienda': 8, 'Con clientes': 4},
+    'purchase-lists' => [
+      {'Lista': 'Reposición semanal', 'Productos': 8, 'Estado': 'Activa'},
     ],
-    'container-movements' => [
-      {'Movimiento': 'Devolución', 'Envase': 'Garrafa 20 L', 'Cantidad': 2},
+    'purchase-recommendations/missing' => [
+      {'Producto': 'Frijol negro 1 kg', 'Faltante': 4},
+      {'Producto': 'Leche entera 1 L', 'Faltante': 2},
+    ],
+    'online-orders' => [
+      {'Pedido': 'PED-1042', 'Cliente': 'María López', 'Estado': 'Aprobado'},
+      {
+        'Pedido': 'PED-1043',
+        'Cliente': 'Carlos Ruiz',
+        'Estado': 'En preparación',
+      },
+    ],
+    'reports/inventory' => [
+      {'Indicador': 'Valor a costo', 'Valor': '\$42,800.00'},
+      {'Indicador': 'Productos bajos', 'Valor': 5},
+      {'Indicador': 'Productos agotados', 'Valor': 2},
+    ],
+    'reports/products' => [
+      {
+        'Producto': 'Leche entera 1 L',
+        'Ingreso': '\$2,240.00',
+        'Margen': '18%',
+      },
+      {'Producto': 'Arroz 1 kg', 'Ingreso': '\$1,625.00', 'Margen': '22%'},
     ],
     _ => const [],
   };

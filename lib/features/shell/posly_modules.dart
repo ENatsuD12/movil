@@ -21,6 +21,10 @@ class PoslyModule {
   final List<ModuleEndpoint> endpoints;
 }
 
+/// Rutas alineadas con el Reporte Técnico Integral (174 endpoints v1).
+/// Solo se incluyen `GET` globales que el módulo genérico puede consumir;
+/// las acciones por documento (devolver, cancelar, abonar) se abren desde el
+/// detalle en fases posteriores.
 const poslyModules = <PoslyModule>[
   PoslyModule(
     title: 'Productos y categorías',
@@ -32,12 +36,12 @@ const poslyModules = <PoslyModule>[
     ],
   ),
   PoslyModule(
-    title: 'Precios y promociones',
-    description: 'Revisa precios vigentes y promociones registradas.',
+    title: 'Precios e impuestos',
+    description: 'Revisa listas de precios y perfiles fiscales vigentes.',
     icon: Icons.sell_outlined,
     endpoints: [
-      ModuleEndpoint(label: 'Precios', path: 'price-rules'),
-      ModuleEndpoint(label: 'Promociones', path: 'promotions'),
+      ModuleEndpoint(label: 'Listas de precios', path: 'price-lists'),
+      ModuleEndpoint(label: 'Perfiles fiscales', path: 'tax-profiles'),
     ],
   ),
   PoslyModule(
@@ -64,51 +68,55 @@ const poslyModules = <PoslyModule>[
     ],
   ),
   PoslyModule(
-    title: 'Devoluciones y cancelaciones',
-    description: 'Consulta devoluciones y cancelaciones registradas.',
-    icon: Icons.assignment_return_outlined,
-    endpoints: [
-      ModuleEndpoint(label: 'Devoluciones', path: 'returns'),
-      ModuleEndpoint(label: 'Cancelaciones', path: 'cancellations'),
-    ],
-  ),
-  PoslyModule(
-    title: 'Caja y sesiones de efectivo',
-    description: 'Consulta las sesiones y movimientos de caja.',
+    title: 'Caja y sesiones',
+    description: 'Consulta la sesión de caja actual y sus movimientos.',
     icon: Icons.account_balance_wallet_outlined,
     endpoints: [
-      ModuleEndpoint(label: 'Sesiones de caja', path: 'cash-sessions'),
-      ModuleEndpoint(label: 'Movimientos', path: 'cash-movements'),
+      ModuleEndpoint(label: 'Sesión actual', path: 'cash/sessions/current'),
+      ModuleEndpoint(label: 'Movimientos', path: 'cash/movements'),
     ],
   ),
   PoslyModule(
     title: 'Clientes',
-    description: 'Consulta la cartera de clientes del comercio.',
+    description: 'Consulta la cartera de clientes y su saldo de crédito.',
     icon: Icons.groups_outlined,
     endpoints: [ModuleEndpoint(label: 'Clientes', path: 'customers')],
   ),
   PoslyModule(
-    title: 'Fiados y cuentas de crédito',
-    description: 'Consulta cuentas de crédito y saldos registrados.',
-    icon: Icons.credit_score_outlined,
+    title: 'Proveedores y visitas',
+    description: 'Consulta proveedores y el calendario de visitas.',
+    icon: Icons.local_shipping_outlined,
     endpoints: [
-      ModuleEndpoint(label: 'Cuentas de crédito', path: 'credit-accounts'),
-      ModuleEndpoint(label: 'Fiados', path: 'credits'),
+      ModuleEndpoint(label: 'Proveedores', path: 'suppliers'),
+      ModuleEndpoint(label: 'Visitas', path: 'supplier-visits'),
     ],
   ),
   PoslyModule(
-    title: 'Abonos',
-    description: 'Consulta los abonos aplicados a cuentas de crédito.',
-    icon: Icons.receipt_long_outlined,
-    endpoints: [ModuleEndpoint(label: 'Abonos', path: 'payments')],
+    title: 'Compras y reposición',
+    description: 'Revisa compras, listas de compra y productos faltantes.',
+    icon: Icons.shopping_cart_outlined,
+    endpoints: [
+      ModuleEndpoint(label: 'Compras', path: 'purchases'),
+      ModuleEndpoint(label: 'Listas de compra', path: 'purchase-lists'),
+      ModuleEndpoint(
+        label: 'Faltantes',
+        path: 'purchase-recommendations/missing',
+      ),
+    ],
   ),
   PoslyModule(
-    title: 'Envases retornables',
-    description: 'Consulta el control de envases retornables.',
-    icon: Icons.recycling_outlined,
+    title: 'Pedidos en línea',
+    description: 'Da seguimiento a los pedidos Pick Up de la tienda.',
+    icon: Icons.shopping_bag_outlined,
+    endpoints: [ModuleEndpoint(label: 'Pedidos', path: 'online-orders')],
+  ),
+  PoslyModule(
+    title: 'Reportes',
+    description: 'Consulta indicadores de inventario y productos vendidos.',
+    icon: Icons.insights_outlined,
     endpoints: [
-      ModuleEndpoint(label: 'Envases', path: 'returnable-containers'),
-      ModuleEndpoint(label: 'Movimientos', path: 'container-movements'),
+      ModuleEndpoint(label: 'Inventario', path: 'reports/inventory'),
+      ModuleEndpoint(label: 'Productos', path: 'reports/products'),
     ],
   ),
 ];

@@ -51,6 +51,21 @@ class _AuthScreenState extends State<AuthScreen> {
     });
   }
 
+  /// El backend v1 solo expone login/logout/me: el alta de cuenta y la
+  /// recuperación de contraseña se gestionan desde la web o por el
+  /// administrador (F-01 y F-10).
+  void _showWebOnlyNotice() {
+    widget.auth.clearError();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'La creación de cuenta y la recuperación de contraseña se realizan '
+          'desde la web de PoSly o con tu administrador.',
+        ),
+      ),
+    );
+  }
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _successMessage = null);
@@ -446,7 +461,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
-                    onPressed: () => _setMode(_AuthMode.forgotPassword),
+                    onPressed: _showWebOnlyNotice,
                     child: const Text('¿Olvidaste tu contraseña?'),
                   ),
                 ),
@@ -471,15 +486,9 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
               const SizedBox(height: 14),
               TextButton(
-                onPressed: () => _setMode(
-                  _mode == _AuthMode.login
-                      ? _AuthMode.register
-                      : _AuthMode.login,
-                ),
-                child: Text(
-                  _mode == _AuthMode.login
-                      ? '¿No tienes cuenta? Crear cuenta'
-                      : '¿Ya tienes cuenta? Iniciar sesión',
+                onPressed: _showWebOnlyNotice,
+                child: const Text(
+                  '¿No tienes cuenta? Solicítala a tu administrador',
                 ),
               ),
               if (isDemoModeEnabled) ...[
@@ -532,7 +541,7 @@ class _AuthScreenState extends State<AuthScreen> {
             ),
             const SizedBox(height: 12),
             OutlinedButton(
-              onPressed: () => _setMode(_AuthMode.register),
+              onPressed: _showWebOnlyNotice,
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(48, 50),
                 foregroundColor: Theme.of(context).colorScheme.onSurface,
@@ -541,7 +550,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
-              child: const Text('Crear cuenta'),
+              child: const Text('Solicitar cuenta'),
             ),
             if (isDemoModeEnabled) ...[
               const SizedBox(height: 12),

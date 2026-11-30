@@ -2,38 +2,174 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
 
+/// Error uniforme de la API. Laravel devuelve `errors[]` con `code`,
+/// `message`, `field`, `details`, `retryable` y `meta.trace_id`.
 class ApiException implements Exception {
-  const ApiException(this.message);
+  const ApiException(
+    this.message, {
+    this.code,
+    this.field,
+    this.retryable = false,
+    this.traceId,
+    this.statusCode,
+    this.details,
+  });
 
   final String message;
+  final String? code;
+  final String? field;
+  final bool retryable;
+  final String? traceId;
+  final int? statusCode;
+  final Map<String, dynamic>? details;
+
+  bool get isUnauthorized => statusCode == 401;
 
   @override
   String toString() => message;
 }
 
+/// Contexto multi-tenant que viaja en las cabeceras de cada petición.
+/// Se comparte con el cliente HTTP para no repetirlo en cada pantalla.
+class ApiContext {
+  String? businessId;
+  String? branchId;
+  String? deviceKey;
+
+  void clear() {
+    businessId = null;
+    branchId = null;
+    deviceKey = null;
+  }
+}
+
+class ApiResult {
+  const ApiResult({required this.data, this.meta, this.raw});
+
+  final dynamic data;
+  final Map<String, dynamic>? meta;
+  final Map<String, dynamic>? raw;
+}
+
 class ApiClient {
-  ApiClient({http.Client? client}) : _client = client ?? http.Client();
+  ApiClient({
+    http.Client? client,
+    String? baseUrl,
+    ApiContext? context,
+    this.onUnauthorized,
+  }) : _client = client ?? http.Client(),
+       _baseUrlOverride = baseUrl,
+       context = context ?? ApiContext();
 
-  static const _baseUrl = String.fromEnvironment('API_BASE_URL');
+  static const _envBaseUrl = String.fromEnvironment('API_BASE_URL');
+  static const _uuid = Uuid();
+  static const _timeout = Duration(seconds: 20);
+
   final http.Client _client;
+  final String? _baseUrlOverride;
+  final ApiContext context;
 
-  Future<dynamic> getJson(String path, {String? token}) =>
-      _send('GET', path, token: token);
+  /// Se invoca una sola vez cuando la API responde 401 en una petición
+  /// autenticada, para que la app limpie la sesión y vuelva al login.
+  void Function()? onUnauthorized;
+
+  String get baseUrl {
+    final raw = (_baseUrlOverride ?? _envBaseUrl).trim().replaceFirst(
+      RegExp(r'/+$'),
+      '',
+    );
+    if (raw.isEmpty) return '';
+    return raw.contains('/api/') ? raw : '$raw/api/v1';
+  }
+
+  Future<dynamic> getJson(
+    String path, {
+    String? token,
+    bool auth = true,
+  }) async {
+    final result = await request('GET', path, token: token, auth: auth);
+    return result.data;
+  }
 
   Future<dynamic> postJson(
     String path, {
     Map<String, Object?> body = const {},
     String? token,
-  }) => _send('POST', path, body: body, token: token);
+    bool auth = true,
+    String? idempotencyKey,
+  }) async {
+    final result = await request(
+      'POST',
+      path,
+      body: body,
+      token: token,
+      auth: auth,
+      idempotencyKey: idempotencyKey,
+    );
+    return result.data;
+  }
 
-  Future<dynamic> _send(
+  Future<dynamic> putJson(
+    String path, {
+    Map<String, Object?> body = const {},
+    String? token,
+    String? idempotencyKey,
+  }) async {
+    final result = await request(
+      'PUT',
+      path,
+      body: body,
+      token: token,
+      idempotencyKey: idempotencyKey,
+    );
+    return result.data;
+  }
+
+  Future<dynamic> patchJson(
+    String path, {
+    Map<String, Object?> body = const {},
+    String? token,
+    String? idempotencyKey,
+  }) async {
+    final result = await request(
+      'PATCH',
+      path,
+      body: body,
+      token: token,
+      idempotencyKey: idempotencyKey,
+    );
+    return result.data;
+  }
+
+  Future<dynamic> deleteJson(
+    String path, {
+    Map<String, Object?>? body,
+    String? token,
+    String? idempotencyKey,
+  }) async {
+    final result = await request(
+      'DELETE',
+      path,
+      body: body,
+      token: token,
+      idempotencyKey: idempotencyKey,
+    );
+    return result.data;
+  }
+
+  Future<ApiResult> request(
     String method,
     String path, {
     Map<String, Object?>? body,
     String? token,
+    bool auth = true,
+    String? idempotencyKey,
+    Map<String, String>? extraHeaders,
+    bool notifyUnauthorized = true,
   }) async {
-    final base = _baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+    final base = baseUrl;
     if (base.isEmpty) {
       throw const ApiException(
         'Configura API_BASE_URL para conectar con el backend Laravel.',
@@ -52,23 +188,28 @@ class ApiClient {
       );
     }
 
+    final isWrite = method != 'GET';
+    final effectiveIdempotencyKey =
+        idempotencyKey ?? (isWrite ? _uuid.v4() : null);
+
     final headers = <String, String>{
       'Accept': 'application/json',
       if (body != null) 'Content-Type': 'application/json',
-      if (token != null) 'Authorization': 'Bearer $token',
+      if (auth && token != null) 'Authorization': 'Bearer $token',
+      if (context.businessId != null) 'X-Business-Id': context.businessId!,
+      if (context.branchId != null) 'X-Branch-Id': context.branchId!,
+      if (context.deviceKey != null) 'X-Device-Key': context.deviceKey!,
+      'X-Idempotency-Key': ?effectiveIdempotencyKey,
+      ...?extraHeaders,
     };
 
     try {
-      final response = await switch (method) {
-        'GET' =>
-          _client
-              .get(uri, headers: headers)
-              .timeout(const Duration(seconds: 20)),
-        _ =>
-          _client
-              .post(uri, headers: headers, body: jsonEncode(body))
-              .timeout(const Duration(seconds: 20)),
-      };
+      final response = await _send(
+        method,
+        uri,
+        headers,
+        body,
+      ).timeout(_timeout);
 
       final dynamic decoded;
       if (response.body.isEmpty) {
@@ -77,16 +218,29 @@ class ApiClient {
         try {
           decoded = jsonDecode(response.body);
         } on FormatException {
-          throw const ApiException(
+          throw ApiException(
             'El servidor respondió con un formato que no es JSON.',
+            statusCode: response.statusCode,
           );
         }
       }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw ApiException(_errorMessage(decoded, response.statusCode));
+        if (response.statusCode == 401 && auth && notifyUnauthorized) {
+          onUnauthorized?.call();
+        }
+        throw _exceptionFrom(decoded, response.statusCode);
       }
-      return decoded;
+
+      if (decoded is Map<String, dynamic>) {
+        final meta = decoded['meta'];
+        return ApiResult(
+          data: decoded.containsKey('data') ? decoded['data'] : decoded,
+          meta: meta is Map<String, dynamic> ? meta : null,
+          raw: decoded,
+        );
+      }
+      return ApiResult(data: decoded);
     } on http.ClientException {
       throw const ApiException(
         'No se pudo conectar con el servidor. Revisa la URL y tu conexión.',
@@ -98,19 +252,58 @@ class ApiClient {
     }
   }
 
-  String _errorMessage(dynamic response, int statusCode) {
-    if (response is Map<String, dynamic>) {
-      final message = response['message'];
-      if (message is String && message.trim().isNotEmpty) return message;
-      final errors = response['errors'];
-      if (errors is Map<String, dynamic>) {
-        for (final value in errors.values) {
-          if (value is List && value.isNotEmpty && value.first is String) {
-            return value.first as String;
-          }
-        }
+  Future<http.Response> _send(
+    String method,
+    Uri uri,
+    Map<String, String> headers,
+    Map<String, Object?>? body,
+  ) {
+    final encoded = body == null ? null : jsonEncode(body);
+    return switch (method) {
+      'GET' => _client.get(uri, headers: headers),
+      'DELETE' => _client.delete(uri, headers: headers, body: encoded),
+      'PUT' => _client.put(uri, headers: headers, body: encoded),
+      'PATCH' => _client.patch(uri, headers: headers, body: encoded),
+      _ => _client.post(uri, headers: headers, body: encoded),
+    };
+  }
+
+  ApiException _exceptionFrom(dynamic decoded, int statusCode) {
+    String? traceId;
+    if (decoded is Map<String, dynamic>) {
+      final meta = decoded['meta'];
+      if (meta is Map<String, dynamic>) {
+        final trace = meta['trace_id'];
+        if (trace is String && trace.isNotEmpty) traceId = trace;
+      }
+
+      final errors = decoded['errors'];
+      if (errors is List && errors.isNotEmpty && errors.first is Map) {
+        final error = errors.first as Map;
+        final details = error['details'];
+        final message = error['message'];
+        return ApiException(
+          message is String && message.trim().isNotEmpty
+              ? message
+              : 'La solicitud falló (HTTP $statusCode).',
+          code: error['code'] is String ? error['code'] as String : null,
+          field: error['field'] is String ? error['field'] as String : null,
+          retryable: error['retryable'] == true,
+          traceId: traceId,
+          statusCode: statusCode,
+          details: details is Map<String, dynamic> ? details : null,
+        );
+      }
+
+      final message = decoded['message'];
+      if (message is String && message.trim().isNotEmpty) {
+        return ApiException(message, statusCode: statusCode, traceId: traceId);
       }
     }
-    return 'La solicitud falló (HTTP $statusCode).';
+    return ApiException(
+      'La solicitud falló (HTTP $statusCode).',
+      statusCode: statusCode,
+      traceId: traceId,
+    );
   }
 }

@@ -4,6 +4,7 @@ import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../shared/posly_brand_mark.dart';
+import '../compliance/compliance_screen.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../modules/module_screen.dart';
 import 'posly_modules.dart';
@@ -31,11 +32,15 @@ class _PoslyShellState extends State<PoslyShell> {
 
   bool get _isWide => MediaQuery.sizeOf(context).width >= 1000;
 
+  int get _complianceIndex => poslyModules.length + 1;
+
   @override
   Widget build(BuildContext context) {
-    final title = _selectedIndex == 0
-        ? 'Inicio'
-        : poslyModules[_selectedIndex - 1].title;
+    final title = switch (_selectedIndex) {
+      0 => 'Inicio',
+      final index when index == _complianceIndex => 'Cumplimiento',
+      final index => poslyModules[index - 1].title,
+    };
     return Scaffold(
       appBar: AppBar(
         title: _isWide
@@ -162,6 +167,12 @@ class _PoslyShellState extends State<PoslyShell> {
                     icon: poslyModules[index].icon,
                     isDrawer: isDrawer,
                   ),
+                _navigationTile(
+                  index: _complianceIndex,
+                  title: 'Cumplimiento',
+                  icon: Icons.fact_check_outlined,
+                  isDrawer: isDrawer,
+                ),
               ],
             ),
           ),
@@ -188,9 +199,9 @@ class _PoslyShellState extends State<PoslyShell> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Mi tienda',
-                        style: TextStyle(
+                      Text(
+                        widget.auth.businessName,
+                        style: const TextStyle(
                           color: PoslyColors.white,
                           fontWeight: FontWeight.w700,
                         ),
@@ -198,7 +209,7 @@ class _PoslyShellState extends State<PoslyShell> {
                       Text(
                         widget.auth.isDemo
                             ? 'Modo demostración'
-                            : 'Sesión activa',
+                            : widget.auth.branchName,
                         style: TextStyle(
                           color: PoslyColors.blueGray,
                           fontSize: 11,
@@ -279,6 +290,9 @@ class _PoslyShellState extends State<PoslyShell> {
         isDemo: widget.auth.isDemo,
         onOpenModule: (index) => setState(() => _selectedIndex = index),
       );
+    }
+    if (_selectedIndex == _complianceIndex) {
+      return const ComplianceScreen();
     }
     return ModuleScreen(
       key: ValueKey(_selectedIndex),

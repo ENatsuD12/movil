@@ -33,6 +33,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   flutter_secure_storage: ^9.2.4
   http: ^1.3.0
+  graphify: ^1.0.5
+  uuid: ^4.6.0
 
 dev_dependencies:
   flutter_test:

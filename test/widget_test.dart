@@ -6,9 +6,7 @@ import 'package:posly/core/auth/auth_controller.dart';
 import 'package:posly/core/auth/auth_repository.dart';
 
 void main() {
-  testWidgets('welcome screen switches theme and opens account form', (
-    tester,
-  ) async {
+  testWidgets('welcome screen switches theme', (tester) async {
     final auth = AuthController(_FakeAuthGateway());
     await auth.restoreSession();
 
@@ -19,14 +17,9 @@ void main() {
     await tester.tap(find.byTooltip('Modo oscuro'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Modo claro'), findsOneWidget);
-
-    await tester.tap(find.text('Crear cuenta'));
-    await tester.pumpAndSettle();
-    expect(find.text('Nombre completo'), findsOneWidget);
-    expect(find.text('Confirmar contraseña'), findsOneWidget);
   });
 
-  testWidgets('registration form validates required and matching fields', (
+  testWidgets('account request is handled from the web or an admin', (
     tester,
   ) async {
     final auth = AuthController(_FakeAuthGateway());
@@ -34,39 +27,11 @@ void main() {
 
     await tester.pumpWidget(PoslyApp(auth: auth, api: ApiClient()));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Crear cuenta'));
-    await tester.pumpAndSettle();
 
-    await tester.ensureVisible(
-      find.widgetWithText(ElevatedButton, 'Crear cuenta'),
-    );
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Crear cuenta'));
-    await tester.pumpAndSettle();
-    expect(find.text('Escribe tu nombre.'), findsOneWidget);
-    expect(find.text('Escribe tu correo electrónico.'), findsOneWidget);
+    await tester.tap(find.text('Solicitar cuenta'));
+    await tester.pump();
 
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Nombre completo'),
-      'Ana',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Correo electrónico'),
-      'ana@example.com',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Contraseña'),
-      'password123',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Confirmar contraseña'),
-      'different123',
-    );
-    await tester.ensureVisible(
-      find.widgetWithText(ElevatedButton, 'Crear cuenta'),
-    );
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Crear cuenta'));
-    await tester.pumpAndSettle();
-    expect(find.text('Las contraseñas no coinciden.'), findsOneWidget);
+    expect(find.textContaining('web de PoSly'), findsOneWidget);
   });
 
   testWidgets('compact login uses the branded access header', (tester) async {
@@ -132,4 +97,7 @@ class _FakeAuthGateway implements AuthGateway {
 
   @override
   Future<void> logout() async {}
+
+  @override
+  Future<void> clearSession() async {}
 }

@@ -9,6 +9,7 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final api = ApiClient();
   final auth = AuthController(AuthRepository(api));
+  api.onUnauthorized = auth.handleUnauthorized;
   runApp(PoslyApp(auth: auth, api: api));
   auth.restoreSession();
 }
