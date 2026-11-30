@@ -75,6 +75,26 @@ void main() {
     );
     expect(find.textContaining('Configura API_BASE_URL'), findsNothing);
   });
+
+  testWidgets('oculta módulos sin permiso en la navegación', (tester) async {
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final auth = AuthController(_SessionAuthGateway());
+    await auth.restoreSession();
+
+    await tester.pumpWidget(PoslyApp(auth: auth, api: ApiClient()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ventas'), findsWidgets);
+    expect(find.text('Clientes'), findsNothing);
+    expect(find.text('Proveedores y visitas'), findsNothing);
+  });
 }
 
 class _FakeAuthGateway implements AuthGateway {
@@ -96,8 +116,36 @@ class _FakeAuthGateway implements AuthGateway {
   Future<void> sendPasswordReset(String email) async {}
 
   @override
+  Future<AuthResult> selectContext({
+    required String businessId,
+    required String branchId,
+  }) async => const AuthResult(token: 'test-token', name: 'Ana');
+
+  @override
+  Future<List<PoslyBranch>> branchesForBusiness(String businessId) async =>
+      const <PoslyBranch>[];
+
+  @override
   Future<void> logout() async {}
 
   @override
   Future<void> clearSession() async {}
+}
+
+class _SessionAuthGateway extends _FakeAuthGateway {
+  @override
+  Future<AuthResult?> restoreSession() async => const AuthResult(
+    token: 'test-token',
+    name: 'Ana',
+    memberships: [
+      PoslyMembership(
+        id: 'membership-1',
+        business: PoslyBusiness(id: 'business-1', tradeName: 'Posly Demo'),
+        branches: [PoslyBranch(id: 'branch-1', name: 'Sucursal Centro')],
+      ),
+    ],
+    permissions: {'sales.view'},
+    activeBusinessId: 'business-1',
+    activeBranchId: 'branch-1',
+  );
 }

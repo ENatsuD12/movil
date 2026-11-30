@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
@@ -74,6 +75,10 @@ class ApiClient {
   /// Se invoca una sola vez cuando la API responde 401 en una petición
   /// autenticada, para que la app limpie la sesión y vuelva al login.
   void Function()? onUnauthorized;
+
+  /// Estado de la última petición: `true` si el servidor respondió (aunque
+  /// fuera 4xx/5xx) y `false` si hubo fallo de red o timeout.
+  final ValueNotifier<bool> isOnline = ValueNotifier(true);
 
   String get baseUrl {
     final raw = (_baseUrlOverride ?? _envBaseUrl).trim().replaceFirst(
@@ -168,6 +173,7 @@ class ApiClient {
     String? idempotencyKey,
     Map<String, String>? extraHeaders,
     bool notifyUnauthorized = true,
+    ApiContext? contextOverride,
   }) async {
     final base = baseUrl;
     if (base.isEmpty) {
@@ -191,14 +197,18 @@ class ApiClient {
     final isWrite = method != 'GET';
     final effectiveIdempotencyKey =
         idempotencyKey ?? (isWrite ? _uuid.v4() : null);
+    final activeContext = contextOverride ?? context;
 
     final headers = <String, String>{
       'Accept': 'application/json',
       if (body != null) 'Content-Type': 'application/json',
       if (auth && token != null) 'Authorization': 'Bearer $token',
-      if (context.businessId != null) 'X-Business-Id': context.businessId!,
-      if (context.branchId != null) 'X-Branch-Id': context.branchId!,
-      if (context.deviceKey != null) 'X-Device-Key': context.deviceKey!,
+      if (activeContext.businessId != null)
+        'X-Business-Id': activeContext.businessId!,
+      if (activeContext.branchId != null)
+        'X-Branch-Id': activeContext.branchId!,
+      if (activeContext.deviceKey != null)
+        'X-Device-Key': activeContext.deviceKey!,
       'X-Idempotency-Key': ?effectiveIdempotencyKey,
       ...?extraHeaders,
     };
@@ -210,6 +220,7 @@ class ApiClient {
         headers,
         body,
       ).timeout(_timeout);
+      isOnline.value = true;
 
       final dynamic decoded;
       if (response.body.isEmpty) {
@@ -242,10 +253,12 @@ class ApiClient {
       }
       return ApiResult(data: decoded);
     } on http.ClientException {
+      isOnline.value = false;
       throw const ApiException(
         'No se pudo conectar con el servidor. Revisa la URL y tu conexión.',
       );
     } on TimeoutException {
+      isOnline.value = false;
       throw const ApiException(
         'La solicitud tardó demasiado. Intenta de nuevo.',
       );

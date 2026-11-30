@@ -17,6 +17,11 @@ abstract interface class AuthGateway {
     required String password,
   });
   Future<void> sendPasswordReset(String email);
+  Future<AuthResult> selectContext({
+    required String businessId,
+    required String branchId,
+  });
+  Future<List<PoslyBranch>> branchesForBusiness(String businessId);
   Future<void> logout();
   Future<void> clearSession();
 }
@@ -32,6 +37,7 @@ class AuthRepository implements AuthGateway {
   final ApiClient _api;
   final FlutterSecureStorage _storage;
   String? _token;
+  AuthResult? _session;
 
   @override
   Future<AuthResult?> restoreSession() async {
@@ -62,10 +68,13 @@ class AuthRepository implements AuthGateway {
     }
 
     if (cached != null) {
+      _session = cached;
       _applyContext(cached);
       return cached;
     }
-    return AuthResult(token: token);
+    final session = AuthResult(token: token);
+    _session = session;
+    return session;
   }
 
   @override
@@ -112,6 +121,142 @@ class AuthRepository implements AuthGateway {
   }
 
   @override
+  Future<List<PoslyBranch>> branchesForBusiness(String businessId) async {
+    final current = _session;
+    if (current == null) {
+      throw const ApiException('No hay una sesión activa.');
+    }
+    return _fetchBranches(businessId, current.token);
+  }
+
+  Future<List<PoslyBranch>> _fetchBranches(
+    String businessId,
+    String token,
+  ) async {
+    final scopedContext = ApiContext()
+      ..businessId = businessId
+      ..deviceKey = _api.context.deviceKey;
+
+    final response = await _api.request(
+      'GET',
+      'branches',
+      token: token,
+      contextOverride: scopedContext,
+    );
+    final data = response.data;
+    if (data is! List) return const <PoslyBranch>[];
+    return [
+      for (final branch in data)
+        if (branch is Map<String, dynamic>) PoslyBranch.fromJson(branch),
+    ];
+  }
+
+  List<PoslyMembership> _mergeBranches(
+    List<PoslyMembership> memberships,
+    String businessId,
+    List<PoslyBranch> branches,
+  ) {
+    if (branches.isEmpty) return memberships;
+    return [
+      for (final membership in memberships)
+        if (membership.business?.id == businessId)
+          PoslyMembership(
+            id: membership.id,
+            type: membership.type,
+            business: membership.business,
+            branches: branches,
+          )
+        else
+          membership,
+    ];
+  }
+
+  @override
+  Future<AuthResult> selectContext({
+    required String businessId,
+    required String branchId,
+  }) async {
+    final current = _session;
+    if (current == null) {
+      throw const ApiException('No hay una sesión activa.');
+    }
+
+    final previousBusiness = _api.context.businessId;
+    final previousBranch = _api.context.branchId;
+    _api.context.businessId = businessId;
+    _api.context.branchId = branchId;
+
+    try {
+      final response = await _api.request(
+        'GET',
+        'auth/me',
+        token: current.token,
+      );
+      final data = response.data;
+
+      var updated = current.copyWith(
+        activeBusinessId: businessId,
+        activeBranchId: branchId,
+      );
+
+      if (data is Map<String, dynamic>) {
+        final user = data['user'] is Map<String, dynamic>
+            ? PoslyUser.fromJson(data['user'] as Map<String, dynamic>)
+            : current.user;
+
+        final memberships = data['memberships'] is List
+            ? [
+                for (final membership in data['memberships'] as List)
+                  if (membership is Map<String, dynamic>)
+                    PoslyMembership.fromJson(membership),
+              ]
+            : current.memberships;
+
+        var resolvedMemberships = memberships;
+        try {
+          final branches = await _fetchBranches(businessId, current.token);
+          resolvedMemberships = _mergeBranches(
+            memberships,
+            businessId,
+            branches,
+          );
+        } on ApiException {
+          resolvedMemberships = memberships;
+        }
+
+        var permissions = current.permissions;
+        final context = data['context'];
+        if (context is Map<String, dynamic>) {
+          final rawPermissions = context['permissions'];
+          if (rawPermissions is List) {
+            permissions = {
+              for (final permission in rawPermissions)
+                if (permission is String) permission,
+            };
+          }
+        }
+
+        updated = current.copyWith(
+          user: user,
+          memberships: resolvedMemberships,
+          permissions: permissions,
+          activeBusinessId: businessId,
+          activeBranchId: branchId,
+        );
+      }
+
+      await _saveSession(updated);
+      return updated;
+    } on ApiException catch (error) {
+      if (!error.isUnauthorized) {
+        _api.context.businessId = previousBusiness;
+        _api.context.branchId = previousBranch;
+      }
+      rethrow;
+    }
+  }
+
+  @override
   Future<void> logout() async {
     final token = _token;
     await clearSession();
@@ -132,6 +277,7 @@ class AuthRepository implements AuthGateway {
   @override
   Future<void> clearSession() async {
     _token = null;
+    _session = null;
     _api.context.clear();
     try {
       await _storage.delete(key: _tokenKey);
@@ -147,6 +293,8 @@ class AuthRepository implements AuthGateway {
     if (result.activeBusinessId == null) return result;
 
     _applyContext(result);
+    var enriched = result;
+
     try {
       final response = await _api.request(
         'GET',
@@ -154,26 +302,42 @@ class AuthRepository implements AuthGateway {
         token: result.token,
       );
       final data = response.data;
-      if (data is! Map<String, dynamic>) return result;
-
-      final context = data['context'];
-      if (context is! Map<String, dynamic>) return result;
-
-      final rawPermissions = context['permissions'];
-      final permissions = rawPermissions is List
-          ? {
-              for (final permission in rawPermissions)
-                if (permission is String) permission,
-            }
-          : result.permissions;
-
-      return result.copyWith(permissions: permissions);
+      if (data is Map<String, dynamic>) {
+        final context = data['context'];
+        if (context is Map<String, dynamic>) {
+          final rawPermissions = context['permissions'];
+          if (rawPermissions is List) {
+            enriched = enriched.copyWith(
+              permissions: {
+                for (final permission in rawPermissions)
+                  if (permission is String) permission,
+              },
+            );
+          }
+        }
+      }
     } on ApiException {
       // Si el contexto falla, el login sigue siendo válido y el backend
-      // seguirá autorizando cada endpoint. La próxima petición puede
-      // reintentar la carga de permisos.
-      return result;
+      // seguirá autorizando cada endpoint.
     }
+
+    try {
+      final branches = await _fetchBranches(
+        result.activeBusinessId!,
+        result.token,
+      );
+      enriched = enriched.copyWith(
+        memberships: _mergeBranches(
+          enriched.memberships,
+          result.activeBusinessId!,
+          branches,
+        ),
+      );
+    } on ApiException {
+      // Si /branches falla, se conservan las sucursales del login.
+    }
+
+    return enriched;
   }
 
   void _applyContext(AuthResult result) {
@@ -194,6 +358,7 @@ class AuthRepository implements AuthGateway {
       );
     }
     _token = result.token;
+    _session = result;
     _applyContext(result);
   }
 

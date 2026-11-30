@@ -36,6 +36,13 @@ class AuthController extends ChangeNotifier {
 
   String get branchName => activeBranch?.name ?? 'Sucursal principal';
 
+  String get contextLabel => '$businessName · $branchName';
+
+  bool get hasMultipleContexts {
+    if (memberships.length > 1) return true;
+    return memberships.any((membership) => membership.branches.length > 1);
+  }
+
   /// La UI puede ocultar acciones sin permiso, pero el backend siempre
   /// vuelve a autorizar cada endpoint (RD-PRM-02).
   bool can(String permission) => isDemo || permissions.contains(permission);
@@ -92,6 +99,22 @@ class AuthController extends ChangeNotifier {
   Future<bool> sendPasswordReset(String email) async {
     return _run(() => _gateway.sendPasswordReset(email));
   }
+
+  Future<bool> selectContext({
+    required String businessId,
+    required String branchId,
+  }) async {
+    return _run(() async {
+      final session = await _gateway.selectContext(
+        businessId: businessId,
+        branchId: branchId,
+      );
+      _setSession(session);
+    });
+  }
+
+  Future<List<PoslyBranch>> branchesForBusiness(String businessId) =>
+      _gateway.branchesForBusiness(businessId);
 
   Future<void> logout() async {
     if (isDemo) {

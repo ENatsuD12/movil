@@ -96,8 +96,9 @@ const complianceItems = <ComplianceItem>[
     title: 'test/ con pruebas unitarias y de widgets',
     status: ComplianceStatus.parcial,
     evidence:
-        'Existen 19 pruebas unitarias (API, sesión, rutas y cumplimiento) y 4 '
-        'de widgets; faltan pruebas de modelos/servicios de negocio.',
+        'Existen 27 pruebas unitarias (API, sesión, contexto, rutas y '
+        'cumplimiento) y 5 de widgets; faltan pruebas de modelos/servicios '
+        'de negocio.',
   ),
   ComplianceItem(
     category: 'Estructura del proyecto',
@@ -187,7 +188,7 @@ const complianceItems = <ComplianceItem>[
     category: 'Flujo de trabajo',
     title: 'Pruebas de widgets',
     status: ComplianceStatus.cumplido,
-    evidence: 'Las 4 pruebas de widget pasan con flutter test.',
+    evidence: 'Las 5 pruebas de widget pasan con flutter test.',
   ),
   ComplianceItem(
     category: 'Flujo de trabajo',

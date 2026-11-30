@@ -105,6 +105,26 @@ void main() {
       expect(captured.headers['X-Idempotency-Key'], 'fixed-key');
     });
 
+    test('contextOverride no modifica el contexto global', () async {
+      late http.Request captured;
+      final client = MockClient((request) async {
+        captured = request;
+        return http.Response('{"data":[]}', 200);
+      });
+
+      final api = ApiClient(client: client, baseUrl: 'https://posly.test');
+      api.context.businessId = 'business-1';
+      api.context.branchId = 'branch-1';
+
+      final scoped = ApiContext()..businessId = 'business-2';
+      await api.request('GET', 'branches', token: 't', contextOverride: scoped);
+
+      expect(captured.headers['X-Business-Id'], 'business-2');
+      expect(captured.headers['X-Branch-Id'], isNull);
+      expect(api.context.businessId, 'business-1');
+      expect(api.context.branchId, 'branch-1');
+    });
+
     test('convierte errors[] en ApiException con código y campo', () async {
       final client = MockClient((_) async {
         return http.Response(

@@ -11,6 +11,7 @@ class DashboardScreen extends StatefulWidget {
     required this.token,
     required this.isDemo,
     required this.onOpenModule,
+    this.visibleModuleIndices,
     super.key,
   });
 
@@ -19,12 +20,20 @@ class DashboardScreen extends StatefulWidget {
   final bool isDemo;
   final ValueChanged<int> onOpenModule;
 
+  /// Índices de `poslyModules` que el usuario puede ver según sus permisos.
+  /// `null` significa todos (modo demo o permisos aún no cargados).
+  final List<int>? visibleModuleIndices;
+
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
   late Future<dynamic> _summary;
+
+  List<int> get _visibleIndices =>
+      widget.visibleModuleIndices ??
+      [for (var index = 0; index < poslyModules.length; index++) index];
 
   @override
   void initState() {
@@ -40,6 +49,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() => _summary = _loadSummary());
   }
 
+  bool get _canOpenSales {
+    final index = moduleIndexForPath('sales');
+    return index != null && _visibleIndices.contains(index);
+  }
+
+  void _openSales() {
+    final index = moduleIndexForPath('sales');
+    if (index != null) widget.onOpenModule(index + 1);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -51,7 +70,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         const SizedBox(height: 22),
         _WelcomeBanner(
           isDemo: widget.isDemo,
-          onOpenSales: () => widget.onOpenModule(4),
+          onOpenSales: _canOpenSales ? _openSales : null,
         ),
         const SizedBox(height: 28),
         Row(
@@ -162,16 +181,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
             return Wrap(
               spacing: 13,
               runSpacing: 13,
-              children: List.generate(4, (index) {
-                final module = poslyModules[index];
-                return SizedBox(
-                  width: width,
-                  child: _QuickLink(
-                    module: module,
-                    onTap: () => widget.onOpenModule(index + 1),
-                  ),
-                );
-              }),
+              children: List.generate(
+                _visibleIndices.length > 4 ? 4 : _visibleIndices.length,
+                (position) {
+                  final moduleIndex = _visibleIndices[position];
+                  final module = poslyModules[moduleIndex];
+                  return SizedBox(
+                    width: width,
+                    child: _QuickLink(
+                      module: module,
+                      onTap: () => widget.onOpenModule(moduleIndex + 1),
+                    ),
+                  );
+                },
+              ),
             );
           },
         ),
@@ -281,10 +304,10 @@ class _WelcomeHeader extends StatelessWidget {
 }
 
 class _WelcomeBanner extends StatelessWidget {
-  const _WelcomeBanner({required this.isDemo, required this.onOpenSales});
+  const _WelcomeBanner({required this.isDemo, this.onOpenSales});
 
   final bool isDemo;
-  final VoidCallback onOpenSales;
+  final VoidCallback? onOpenSales;
 
   @override
   Widget build(BuildContext context) {
@@ -387,25 +410,28 @@ class _WelcomeBanner extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 14),
-                      SizedBox(
-                        height: 38,
-                        child: FilledButton.icon(
-                          onPressed: onOpenSales,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: PoslyColors.turquoise,
-                            foregroundColor: PoslyColors.navy,
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                          ),
-                          icon: const Icon(
-                            Icons.receipt_long_rounded,
-                            size: 17,
-                          ),
-                          label: const Text(
-                            'Ver ventas',
-                            style: TextStyle(fontWeight: FontWeight.w700),
+                      if (onOpenSales != null)
+                        SizedBox(
+                          height: 38,
+                          child: FilledButton.icon(
+                            onPressed: onOpenSales,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: PoslyColors.turquoise,
+                              foregroundColor: PoslyColors.navy,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.receipt_long_rounded,
+                              size: 17,
+                            ),
+                            label: const Text(
+                              'Ver ventas',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
                           ),
                         ),
-                      ),
                     ],
                   ),
                 ),

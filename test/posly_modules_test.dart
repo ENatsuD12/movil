@@ -58,5 +58,32 @@ void main() {
         expect(module.endpoints, isNotEmpty);
       }
     });
+
+    test('canView y visibleEndpoints respetan los permisos', () {
+      final products = poslyModules.first;
+
+      expect(products.canView(const <String>{}), isTrue);
+      expect(products.canView({'catalog.products.view'}), isTrue);
+      expect(products.canView({'sales.view'}), isFalse);
+      expect(products.visibleEndpoints({'sales.view'}), isEmpty);
+      expect(
+        products.visibleEndpoints(const <String>{}).length,
+        products.endpoints.length,
+      );
+    });
+
+    test('un módulo con varios permisos muestra solo los permitidos', () {
+      final prices = poslyModules[1];
+      final visible = prices.visibleEndpoints({'catalog.taxes.manage'});
+
+      expect(visible.map((endpoint) => endpoint.path), ['tax-profiles']);
+      expect(prices.canView({'catalog.taxes.manage'}), isTrue);
+    });
+
+    test('moduleIndexForPath encuentra el módulo de una ruta', () {
+      expect(moduleIndexForPath('sales'), 3);
+      expect(moduleIndexForPath('cash/sessions/current'), 5);
+      expect(moduleIndexForPath('no-existe'), isNull);
+    });
   });
 }
