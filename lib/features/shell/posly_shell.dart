@@ -10,6 +10,7 @@ import '../compliance/compliance_screen.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../inventory/inventory_screen.dart';
 import '../modules/module_screen.dart';
+import '../orders/orders_screen.dart';
 import '../pos/pos_screen.dart';
 import '../purchasing/purchasing_screen.dart';
 import '../reports/notifications_screen.dart';
@@ -483,6 +484,18 @@ class _PoslyShellState extends State<PoslyShell> {
           '${widget.auth.activeBusiness?.id}-${widget.auth.activeBranch?.id}';
       return PosScreen(
         key: ValueKey('pos-$contextKey'),
+        api: widget.api,
+        token: widget.auth.accessToken,
+        isDemo: widget.auth.isDemo,
+        permissions: widget.auth.permissions,
+      );
+    }
+
+    if (module.endpoints.any((endpoint) => endpoint.path == 'online-orders')) {
+      final contextKey =
+          '${widget.auth.activeBusiness?.id}-${widget.auth.activeBranch?.id}';
+      return OrdersScreen(
+        key: ValueKey('orders-$contextKey'),
         api: widget.api,
         token: widget.auth.accessToken,
         isDemo: widget.auth.isDemo,
