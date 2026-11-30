@@ -6,6 +6,8 @@ import '../features/auth/auth_screen.dart';
 import '../features/shell/posly_shell.dart';
 import 'posly_theme.dart';
 
+//prueba para ver si puedo subir cambios
+
 class PoslyApp extends StatefulWidget {
   const PoslyApp({required this.auth, required this.api, super.key});
 
