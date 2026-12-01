@@ -42,6 +42,10 @@ dependencies:
   connectivity_plus: ^7.3.2
   flutter_jailbreak_detection: ^1.10.0
 
+dependency_overrides:
+  flutter_jailbreak_detection:
+    path: packages/flutter_jailbreak_detection
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
