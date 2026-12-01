@@ -66,5 +66,9 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>PoSly usa la cámara para escanear códigos de barras y capturar evidencia de mermas.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>PoSly usa tus fotos para adjuntar evidencia de mermas.</string>
 </dict>
 </plist>

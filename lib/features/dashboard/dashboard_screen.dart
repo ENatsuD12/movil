@@ -11,6 +11,7 @@ class DashboardScreen extends StatefulWidget {
     required this.token,
     required this.isDemo,
     required this.onOpenModule,
+    this.visibleModuleIndices,
     super.key,
   });
 
@@ -19,12 +20,20 @@ class DashboardScreen extends StatefulWidget {
   final bool isDemo;
   final ValueChanged<int> onOpenModule;
 
+  /// Índices de `poslyModules` que el usuario puede ver según sus permisos.
+  /// `null` significa todos (modo demo o permisos aún no cargados).
+  final List<int>? visibleModuleIndices;
+
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
   late Future<dynamic> _summary;
+
+  List<int> get _visibleIndices =>
+      widget.visibleModuleIndices ??
+      [for (var index = 0; index < poslyModules.length; index++) index];
 
   @override
   void initState() {
@@ -40,18 +49,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() => _summary = _loadSummary());
   }
 
+  bool get _canOpenSales {
+    final index = moduleIndexForPath('sales');
+    return index != null && _visibleIndices.contains(index);
+  }
+
+  void _openSales() {
+    final index = moduleIndexForPath('sales');
+    if (index != null) widget.onOpenModule(index + 1);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(30, 26, 30, 36),
+      padding: EdgeInsets.fromLTRB(
+        compact ? 20 : 30,
+        compact ? 18 : 26,
+        compact ? 20 : 30,
+        32,
+      ),
       children: [
         if (widget.isDemo) ...[const _DemoNotice(), const SizedBox(height: 22)],
         _WelcomeHeader(onRefresh: _refresh),
         const SizedBox(height: 22),
         _WelcomeBanner(
           isDemo: widget.isDemo,
-          onOpenSales: () => widget.onOpenModule(4),
+          onOpenSales: _canOpenSales ? _openSales : null,
         ),
         const SizedBox(height: 28),
         Row(
@@ -100,7 +125,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               builder: (context, constraints) {
                 final columns = constraints.maxWidth > 900
                     ? 4
-                    : constraints.maxWidth > 560
+                    : constraints.maxWidth > 340
                     ? 2
                     : 1;
                 final width =
@@ -162,16 +187,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
             return Wrap(
               spacing: 13,
               runSpacing: 13,
-              children: List.generate(4, (index) {
-                final module = poslyModules[index];
-                return SizedBox(
-                  width: width,
-                  child: _QuickLink(
-                    module: module,
-                    onTap: () => widget.onOpenModule(index + 1),
-                  ),
-                );
-              }),
+              children: List.generate(
+                _visibleIndices.length > 4 ? 4 : _visibleIndices.length,
+                (position) {
+                  final moduleIndex = _visibleIndices[position];
+                  final module = poslyModules[moduleIndex];
+                  return SizedBox(
+                    width: width,
+                    child: _QuickLink(
+                      module: module,
+                      onTap: () => widget.onOpenModule(moduleIndex + 1),
+                    ),
+                  );
+                },
+              ),
             );
           },
         ),
@@ -246,7 +275,7 @@ class _WelcomeHeader extends StatelessWidget {
           onPressed: onRefresh,
           style: IconButton.styleFrom(
             backgroundColor: Theme.of(context).colorScheme.surface,
-            side: const BorderSide(color: PoslyColors.blueGray),
+            side: BorderSide(color: Theme.of(context).colorScheme.outline),
           ),
           icon: const Icon(Icons.refresh_rounded),
         ),
@@ -281,15 +310,15 @@ class _WelcomeHeader extends StatelessWidget {
 }
 
 class _WelcomeBanner extends StatelessWidget {
-  const _WelcomeBanner({required this.isDemo, required this.onOpenSales});
+  const _WelcomeBanner({required this.isDemo, this.onOpenSales});
 
   final bool isDemo;
-  final VoidCallback onOpenSales;
+  final VoidCallback? onOpenSales;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: MediaQuery.sizeOf(context).width < 1000 ? 245 : 210,
+      height: MediaQuery.sizeOf(context).width < 1000 ? 248 : 210,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(22),
@@ -348,13 +377,17 @@ class _WelcomeBanner extends StatelessWidget {
                               size: 14,
                             ),
                             SizedBox(width: 6),
-                            Text(
-                              'POSLY · CONTROL DE TU TIENDA',
-                              style: TextStyle(
-                                color: PoslyColors.white,
-                                fontSize: 10,
-                                letterSpacing: 1.1,
-                                fontWeight: FontWeight.w700,
+                            Flexible(
+                              child: Text(
+                                'POSLY · CONTROL DE TU TIENDA',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: PoslyColors.white,
+                                  fontSize: 10,
+                                  letterSpacing: 1.1,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ],
@@ -387,25 +420,28 @@ class _WelcomeBanner extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 14),
-                      SizedBox(
-                        height: 38,
-                        child: FilledButton.icon(
-                          onPressed: onOpenSales,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: PoslyColors.turquoise,
-                            foregroundColor: PoslyColors.navy,
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                          ),
-                          icon: const Icon(
-                            Icons.receipt_long_rounded,
-                            size: 17,
-                          ),
-                          label: const Text(
-                            'Ver ventas',
-                            style: TextStyle(fontWeight: FontWeight.w700),
+                      if (onOpenSales != null)
+                        SizedBox(
+                          height: 38,
+                          child: FilledButton.icon(
+                            onPressed: onOpenSales,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: PoslyColors.turquoise,
+                              foregroundColor: PoslyColors.navy,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.receipt_long_rounded,
+                              size: 17,
+                            ),
+                            label: const Text(
+                              'Ver ventas',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
                           ),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -560,7 +596,7 @@ class _MetricCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(17),
-        border: Border.all(color: PoslyColors.blueGray.withValues(alpha: 0.8)),
+        border: Border.all(color: theme.colorScheme.outline),
         boxShadow: [
           BoxShadow(
             color: PoslyColors.navy.withValues(alpha: 0.035),
@@ -871,7 +907,7 @@ class _PanelCard extends StatelessWidget {
     decoration: BoxDecoration(
       color: Theme.of(context).colorScheme.surface,
       borderRadius: BorderRadius.circular(17),
-      border: Border.all(color: PoslyColors.blueGray.withValues(alpha: 0.8)),
+      border: Border.all(color: Theme.of(context).colorScheme.outline),
       boxShadow: [
         BoxShadow(
           color: PoslyColors.navy.withValues(alpha: 0.035),
@@ -903,9 +939,7 @@ class _QuickLink extends StatelessWidget {
           padding: const EdgeInsets.all(15),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: PoslyColors.blueGray.withValues(alpha: 0.8),
-            ),
+            border: Border.all(color: theme.colorScheme.outline),
           ),
           child: Row(
             children: [

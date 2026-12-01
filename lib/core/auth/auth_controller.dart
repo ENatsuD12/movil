@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart';
@@ -15,8 +17,35 @@ class AuthController extends ChangeNotifier {
   String? userName;
   String? errorMessage;
   String? _token;
+  AuthResult? _session;
 
   String? get accessToken => _token;
+
+  PoslyMembership? get activeMembership => _session?.activeMembership;
+
+  PoslyBusiness? get activeBusiness => _session?.activeBusiness;
+
+  PoslyBranch? get activeBranch => _session?.activeBranch;
+
+  List<PoslyMembership> get memberships =>
+      _session?.memberships ?? const <PoslyMembership>[];
+
+  Set<String> get permissions => _session?.permissions ?? const <String>{};
+
+  String get businessName => activeBusiness?.tradeName ?? 'Mi tienda';
+
+  String get branchName => activeBranch?.name ?? 'Sucursal principal';
+
+  String get contextLabel => '$businessName · $branchName';
+
+  bool get hasMultipleContexts {
+    if (memberships.length > 1) return true;
+    return memberships.any((membership) => membership.branches.length > 1);
+  }
+
+  /// La UI puede ocultar acciones sin permiso, pero el backend siempre
+  /// vuelve a autorizar cada endpoint (RD-PRM-02).
+  bool can(String permission) => isDemo || permissions.contains(permission);
 
   void clearError() {
     errorMessage = null;
@@ -28,6 +57,7 @@ class AuthController extends ChangeNotifier {
     isAuthenticated = true;
     userName = 'Demo';
     _token = null;
+    _session = null;
     errorMessage = null;
     notifyListeners();
   }
@@ -70,6 +100,22 @@ class AuthController extends ChangeNotifier {
     return _run(() => _gateway.sendPasswordReset(email));
   }
 
+  Future<bool> selectContext({
+    required String businessId,
+    required String branchId,
+  }) async {
+    return _run(() async {
+      final session = await _gateway.selectContext(
+        businessId: businessId,
+        branchId: branchId,
+      );
+      _setSession(session);
+    });
+  }
+
+  Future<List<PoslyBranch>> branchesForBusiness(String businessId) =>
+      _gateway.branchesForBusiness(businessId);
+
   Future<void> logout() async {
     if (isDemo) {
       isDemo = false;
@@ -78,7 +124,6 @@ class AuthController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final previousToken = _token;
     _setSession(null);
     errorMessage = null;
     notifyListeners();
@@ -87,9 +132,18 @@ class AuthController extends ChangeNotifier {
     } on ApiException catch (error) {
       errorMessage = error.message;
       notifyListeners();
-    } finally {
-      if (previousToken == null) _token = null;
     }
+  }
+
+  /// Llamado por [ApiClient] cuando cualquier endpoint autenticado responde
+  /// 401: se borra la sesión local y la app vuelve al login.
+  void handleUnauthorized() {
+    if (!isAuthenticated) return;
+    unawaited(_gateway.clearSession().catchError((Object _) {}));
+    _setSession(null);
+    isDemo = false;
+    errorMessage = 'Tu sesión expiró. Inicia sesión de nuevo.';
+    notifyListeners();
   }
 
   Future<bool> _run(Future<void> Function() action) async {
@@ -109,9 +163,10 @@ class AuthController extends ChangeNotifier {
   }
 
   void _setSession(AuthResult? session) {
+    _session = session;
     isDemo = false;
     _token = session?.token;
-    userName = session?.name;
+    userName = session?.name ?? session?.user?.name;
     isAuthenticated = session != null;
   }
 }
