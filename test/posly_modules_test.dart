@@ -1,20 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:posly/features/shell/posly_modules.dart';
 
-/// Rutas GET globales verificadas en el Reporte Técnico Integral
-/// (174 endpoints v1). Si un módulo usa una ruta fuera de esta lista,
-/// volvería a fallar con 404 en producción.
+/// Rutas GET permitidas para la app móvil.
 const _verifiedGetPaths = <String>{
   'products',
-  'categories',
-  'price-lists',
-  'tax-profiles',
   'inventory',
   'inventory/movements',
   'sales',
-  'payment-methods',
-  'cash/sessions/current',
-  'cash/movements',
   'customers',
   'suppliers',
   'supplier-visits',
@@ -28,7 +20,7 @@ const _verifiedGetPaths = <String>{
 
 void main() {
   group('poslyModules', () {
-    test('todos los endpoints existen en la API v1 verificada', () {
+    test('solo incluye módulos y rutas asignados a móvil', () {
       for (final module in poslyModules) {
         for (final endpoint in module.endpoints) {
           expect(
@@ -36,7 +28,7 @@ void main() {
             contains(endpoint.path),
             reason:
                 'El módulo "${module.title}" usa "${endpoint.path}", que no '
-                'aparece en el reporte de rutas.',
+                'pertenece al alcance móvil.',
           );
         }
       }
@@ -60,7 +52,9 @@ void main() {
     });
 
     test('canView y visibleEndpoints respetan los permisos', () {
-      final products = poslyModules.first;
+      final products = poslyModules.firstWhere(
+        (module) => module.title == 'Productos',
+      );
 
       expect(products.canView(const <String>{}), isTrue);
       expect(products.canView({'catalog.products.view'}), isTrue);
@@ -73,16 +67,20 @@ void main() {
     });
 
     test('un módulo con varios permisos muestra solo los permitidos', () {
-      final prices = poslyModules[1];
-      final visible = prices.visibleEndpoints({'catalog.taxes.manage'});
+      final inventory = poslyModules.firstWhere(
+        (module) => module.title == 'Inventario',
+      );
+      final visible = inventory.visibleEndpoints({'inventory.view'});
 
-      expect(visible.map((endpoint) => endpoint.path), ['tax-profiles']);
-      expect(prices.canView({'catalog.taxes.manage'}), isTrue);
+      expect(visible.map((endpoint) => endpoint.path), ['inventory']);
+      expect(inventory.canView({'inventory.view'}), isTrue);
     });
 
     test('moduleIndexForPath encuentra el módulo de una ruta', () {
-      expect(moduleIndexForPath('sales'), 3);
-      expect(moduleIndexForPath('cash/sessions/current'), 5);
+      expect(moduleIndexForPath('sales'), 0);
+      expect(moduleIndexForPath('online-orders'), 1);
+      expect(moduleIndexForPath('inventory'), 4);
+      expect(moduleIndexForPath('cash/sessions/current'), isNull);
       expect(moduleIndexForPath('no-existe'), isNull);
     });
   });

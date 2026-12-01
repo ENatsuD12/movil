@@ -52,6 +52,11 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
           'Desarrollo Móvil (Flutter) contra el código actual del proyecto.',
           style: theme.textTheme.bodyMedium,
         ),
+        const SizedBox(height: 4),
+        Text(
+          'Última revisión: $complianceLastReviewed.',
+          style: theme.textTheme.bodySmall,
+        ),
         const SizedBox(height: 18),
         Wrap(
           spacing: 10,

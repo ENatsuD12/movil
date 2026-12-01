@@ -40,16 +40,28 @@ API y la especificación maestra antes de completar operaciones de escritura.
 
 ## Módulos navegables
 
-- Dashboard.
-- Productos y categorías.
-- Precios y promociones.
-- Inventario y movimientos.
-- Ventas y métodos de pago.
-- Devoluciones y cancelaciones.
-- Caja y sesiones de efectivo.
-- Clientes, fiados/cuentas de crédito y abonos.
-- Envases retornables.
+La app móvil muestra únicamente el alcance operativo definido en la
+Especificación Maestra:
 
-La app usa el tema PoSly claro y oscuro. El documento maestro de requisitos y
-las rutas/contratos del backend deben incorporarse para implementar y validar
-las reglas de negocio y las operaciones de cada módulo.
+- Dashboard.
+- Punto de Venta: ventas, historial, caja y clientes.
+- Pedidos Pick Up.
+- Clientes.
+- Productos.
+- Inventario y movimientos.
+- Proveedores y compras.
+- Reportes generales.
+- Notificaciones.
+- Sincronización y operación offline.
+
+No se incluyen usuarios, roles, sucursales, configuración, precios/impuestos,
+métodos de pago, finanzas, auditoría ni tienda en línea porque son funciones
+principalmente web.
+
+La app usa el tema PoSly claro y oscuro con tipografía Montserrat y el logo
+oficial. La implementación de los tokens y componentes visuales está documentada
+en [`DISENO.md`](DISENO.md), alineada con `Posly/docs/design-system.md`.
+
+El documento maestro de requisitos y las rutas/contratos del backend deben
+incorporarse para implementar y validar las reglas de negocio y las operaciones
+de cada módulo.

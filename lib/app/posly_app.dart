@@ -56,11 +56,7 @@ class _PoslyAppState extends State<PoslyApp> {
                 onToggleTheme: _toggleTheme,
                 isDarkMode: _themeMode == ThemeMode.dark,
               )
-            : AuthScreen(
-                auth: widget.auth,
-                onToggleTheme: _toggleTheme,
-                isDarkMode: _themeMode == ThemeMode.dark,
-              ),
+            : AuthScreen(auth: widget.auth),
       ),
     );
   }

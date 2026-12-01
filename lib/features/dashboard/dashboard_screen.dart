@@ -62,8 +62,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(30, 26, 30, 36),
+      padding: EdgeInsets.fromLTRB(
+        compact ? 20 : 30,
+        compact ? 18 : 26,
+        compact ? 20 : 30,
+        32,
+      ),
       children: [
         if (widget.isDemo) ...[const _DemoNotice(), const SizedBox(height: 22)],
         _WelcomeHeader(onRefresh: _refresh),
@@ -119,7 +125,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               builder: (context, constraints) {
                 final columns = constraints.maxWidth > 900
                     ? 4
-                    : constraints.maxWidth > 560
+                    : constraints.maxWidth > 340
                     ? 2
                     : 1;
                 final width =
@@ -269,7 +275,7 @@ class _WelcomeHeader extends StatelessWidget {
           onPressed: onRefresh,
           style: IconButton.styleFrom(
             backgroundColor: Theme.of(context).colorScheme.surface,
-            side: const BorderSide(color: PoslyColors.blueGray),
+            side: BorderSide(color: Theme.of(context).colorScheme.outline),
           ),
           icon: const Icon(Icons.refresh_rounded),
         ),
@@ -312,7 +318,7 @@ class _WelcomeBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: MediaQuery.sizeOf(context).width < 1000 ? 245 : 210,
+      height: MediaQuery.sizeOf(context).width < 1000 ? 248 : 210,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(22),
@@ -371,13 +377,17 @@ class _WelcomeBanner extends StatelessWidget {
                               size: 14,
                             ),
                             SizedBox(width: 6),
-                            Text(
-                              'POSLY · CONTROL DE TU TIENDA',
-                              style: TextStyle(
-                                color: PoslyColors.white,
-                                fontSize: 10,
-                                letterSpacing: 1.1,
-                                fontWeight: FontWeight.w700,
+                            Flexible(
+                              child: Text(
+                                'POSLY · CONTROL DE TU TIENDA',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: PoslyColors.white,
+                                  fontSize: 10,
+                                  letterSpacing: 1.1,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ],
@@ -586,7 +596,7 @@ class _MetricCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(17),
-        border: Border.all(color: PoslyColors.blueGray.withValues(alpha: 0.8)),
+        border: Border.all(color: theme.colorScheme.outline),
         boxShadow: [
           BoxShadow(
             color: PoslyColors.navy.withValues(alpha: 0.035),
@@ -897,7 +907,7 @@ class _PanelCard extends StatelessWidget {
     decoration: BoxDecoration(
       color: Theme.of(context).colorScheme.surface,
       borderRadius: BorderRadius.circular(17),
-      border: Border.all(color: PoslyColors.blueGray.withValues(alpha: 0.8)),
+      border: Border.all(color: Theme.of(context).colorScheme.outline),
       boxShadow: [
         BoxShadow(
           color: PoslyColors.navy.withValues(alpha: 0.035),
@@ -929,9 +939,7 @@ class _QuickLink extends StatelessWidget {
           padding: const EdgeInsets.all(15),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: PoslyColors.blueGray.withValues(alpha: 0.8),
-            ),
+            border: Border.all(color: theme.colorScheme.outline),
           ),
           child: Row(
             children: [

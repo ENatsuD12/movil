@@ -6,7 +6,7 @@ import 'package:posly/core/auth/auth_controller.dart';
 import 'package:posly/core/auth/auth_repository.dart';
 
 void main() {
-  testWidgets('welcome screen switches theme', (tester) async {
+  testWidgets('welcome screen muestra la marca y el acceso', (tester) async {
     final auth = AuthController(_FakeAuthGateway());
     await auth.restoreSession();
 
@@ -14,9 +14,53 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Empieza hoy'), findsOneWidget);
-    await tester.tap(find.byTooltip('Modo oscuro'));
+    expect(find.textContaining('Tu negocio'), findsOneWidget);
+    expect(find.textContaining('siempre en control'), findsOneWidget);
+  });
+
+  testWidgets('la barra inferior solo muestra accesos principales', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final auth = AuthController(_FakeAuthGateway());
+    await auth.restoreSession();
+    auth.enterDemoMode();
+
+    await tester.pumpWidget(PoslyApp(auth: auth, api: ApiClient()));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Modo claro'), findsOneWidget);
+
+    expect(find.text('Menú'), findsNothing);
+    expect(find.text('Inicio'), findsWidgets);
+    expect(find.text('POS'), findsOneWidget);
+    expect(find.text('Inventario'), findsWidgets);
+    expect(find.byTooltip('Notificaciones'), findsOneWidget);
+  });
+
+  testWidgets('configuración contiene tema y sincronización', (tester) async {
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final auth = AuthController(_FakeAuthGateway());
+    await auth.restoreSession();
+    auth.enterDemoMode();
+
+    await tester.pumpWidget(PoslyApp(auth: auth, api: ApiClient()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Configuración'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Modo oscuro'), findsOneWidget);
+    expect(find.text('Sincronización'), findsOneWidget);
+    expect(find.text('Sincronización no disponible'), findsOneWidget);
   });
 
   testWidgets('account request is handled from the web or an admin', (
@@ -91,9 +135,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
 
-    expect(find.text('Ventas'), findsWidgets);
+    expect(find.text('Punto de Venta'), findsWidgets);
+    expect(find.text('Pedidos'), findsWidgets);
     expect(find.text('Clientes'), findsNothing);
-    expect(find.text('Proveedores y visitas'), findsNothing);
+    expect(find.text('Proveedores'), findsNothing);
   });
 }
 

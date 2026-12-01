@@ -96,14 +96,16 @@ const complianceItems = <ComplianceItem>[
     title: 'test/ con pruebas unitarias y de widgets',
     status: ComplianceStatus.cumplido,
     evidence:
-        'Existen 90 pruebas unitarias (API, sesión, contexto, modelos, '
+        'Existen 91 pruebas unitarias (API, sesión, contexto, modelos, '
         'repositorios, offline, rutas y cumplimiento) y 13 de widgets.',
   ),
   ComplianceItem(
     category: 'Estructura del proyecto',
     title: 'integration_test/ para pruebas E2E',
-    status: ComplianceStatus.pendiente,
-    evidence: 'La carpeta integration_test/ no existe.',
+    status: ComplianceStatus.parcial,
+    evidence:
+        'integration_test/app_test.dart existe y cubre el arranque en modo '
+        'demo; falta ejecutarlo en un dispositivo o emulador.',
   ),
   ComplianceItem(
     category: 'Estructura del proyecto',
@@ -114,10 +116,11 @@ const complianceItems = <ComplianceItem>[
   ComplianceItem(
     category: 'Estructura del proyecto',
     title: 'Firma de release configurada en build.gradle',
-    status: ComplianceStatus.pendiente,
+    status: ComplianceStatus.cumplido,
     evidence:
-        'android/app/build.gradle.kts usa signingConfigs.getByName("debug") '
-        'y conserva el TODO de firma.',
+        'android/app/build.gradle.kts carga android/key.properties y usa '
+        'signingConfigs.release; la keystore PKCS12 está en '
+        'android/keystore/posly-release.p12.',
   ),
   ComplianceItem(
     category: 'Estructura del proyecto',
@@ -192,16 +195,18 @@ const complianceItems = <ComplianceItem>[
   ComplianceItem(
     category: 'Flujo de trabajo',
     title: 'Pruebas de integración E2E',
-    status: ComplianceStatus.pendiente,
-    evidence: 'No existe integration_test/app_test.dart.',
+    status: ComplianceStatus.parcial,
+    evidence:
+        'integration_test/app_test.dart cubre el flujo de arranque en modo '
+        'demo; aún no se ejecuta en un dispositivo real.',
   ),
   ComplianceItem(
     category: 'Flujo de trabajo',
     title: 'Keystore y appbundle de release ofuscado',
-    status: ComplianceStatus.pendiente,
+    status: ComplianceStatus.parcial,
     evidence:
-        'No hay key.jks ni keystore.properties, y no se ha compilado un .aab '
-        'con --obfuscate.',
+        'Keystore de release creada y ofuscación preparada con --obfuscate y '
+        '--split-debug-info; el .aab aún no se ha compilado ni probado.',
   ),
 
   // 4. Seguridad y datos
@@ -226,8 +231,8 @@ const complianceItems = <ComplianceItem>[
     title: 'HTTPS exclusivo, certificate pinning y cifrado',
     status: ComplianceStatus.parcial,
     evidence:
-        'ApiClient acepta http y https; no hay certificate pinning ni '
-        'paquetes encrypt/crypto.',
+        'En release ApiClient rechaza HTTP (requireHttps = kReleaseMode), '
+        'incluidas las subidas; no hay certificate pinning.',
   ),
   ComplianceItem(
     category: 'Seguridad y datos',
@@ -240,10 +245,11 @@ const complianceItems = <ComplianceItem>[
   ComplianceItem(
     category: 'Seguridad y datos',
     title: 'Detección de root/jailbreak y ofuscación',
-    status: ComplianceStatus.pendiente,
+    status: ComplianceStatus.parcial,
     evidence:
-        'No está instalado flutter_jailbreak_detection y el build de release '
-        'no activa ofuscación.',
+        'flutter_jailbreak_detection está integrado con aviso visible en la '
+        'app; la ofuscación está definida en el comando de release, pero el '
+        'build aún no se ejecuta.',
   ),
   ComplianceItem(
     category: 'Seguridad y datos',
@@ -257,7 +263,10 @@ const complianceItems = <ComplianceItem>[
     category: 'Release',
     title: 'Respaldo del keystore y secretos',
     status: ComplianceStatus.pendiente,
-    evidence: 'No existe key.jks ni keystore.properties respaldados.',
+    evidence:
+        'La keystore está en android/keystore/posly-release.p12 y fuera de '
+        'Git; faltan el respaldo cifrado y una contraseña definitiva (la '
+        'actual es débil y quedó expuesta).',
   ),
   ComplianceItem(
     category: 'Release',
@@ -284,10 +293,13 @@ const complianceItems = <ComplianceItem>[
     title: 'Metadatos, íconos y .aab probado',
     status: ComplianceStatus.parcial,
     evidence:
-        'La versión es correcta; los íconos son los de Flutter por defecto y '
-        'no se ha probado un .aab.',
+        'La versión es 1.0.0+1; los íconos siguen siendo los de Flutter por '
+        'defecto y no hay metadatos de Play Console ni .aab probado.',
   ),
 ];
+
+/// Fecha de la última revisión contra el código y la configuración reales.
+const complianceLastReviewed = '30-nov-2026';
 
 /// Categorías en el orden en que aparecen en la guía.
 List<String> get complianceCategories {

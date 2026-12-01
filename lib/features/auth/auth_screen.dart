@@ -8,16 +8,9 @@ import '../../shared/posly_brand_mark.dart';
 enum _AuthMode { welcome, login, register, forgotPassword }
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({
-    required this.auth,
-    required this.onToggleTheme,
-    required this.isDarkMode,
-    super.key,
-  });
+  const AuthScreen({required this.auth, super.key});
 
   final AuthController auth;
-  final VoidCallback onToggleTheme;
-  final bool isDarkMode;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -106,7 +99,11 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
+    final isLight = Theme.of(context).brightness == Brightness.light;
     return Scaffold(
+      backgroundColor: isLight
+          ? PoslyColors.cream
+          : Theme.of(context).scaffoldBackgroundColor,
       body: SafeArea(
         child: Stack(
           children: [
@@ -116,19 +113,6 @@ class _AuthScreenState extends State<AuthScreen> {
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 1120),
                   child: wide ? _wideLayout() : _compactLayout(),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 10,
-              right: 12,
-              child: IconButton(
-                tooltip: widget.isDarkMode ? 'Modo claro' : 'Modo oscuro',
-                onPressed: widget.onToggleTheme,
-                icon: Icon(
-                  widget.isDarkMode
-                      ? Icons.light_mode_rounded
-                      : Icons.dark_mode_rounded,
                 ),
               ),
             ),
@@ -480,7 +464,10 @@ class _AuthScreenState extends State<AuthScreen> {
                     ? const SizedBox(
                         width: 21,
                         height: 21,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: PoslyColors.white,
+                        ),
                       )
                     : Text(_submitLabel),
               ),
@@ -500,7 +487,9 @@ class _AuthScreenState extends State<AuthScreen> {
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(48, 48),
                     foregroundColor: Theme.of(context).colorScheme.onSurface,
-                    side: const BorderSide(color: PoslyColors.blueGray),
+                    side: BorderSide(
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -545,7 +534,7 @@ class _AuthScreenState extends State<AuthScreen> {
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(48, 50),
                 foregroundColor: Theme.of(context).colorScheme.onSurface,
-                side: const BorderSide(color: PoslyColors.blueGray),
+                side: BorderSide(color: Theme.of(context).colorScheme.outline),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -561,7 +550,9 @@ class _AuthScreenState extends State<AuthScreen> {
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(48, 50),
                   foregroundColor: Theme.of(context).colorScheme.onSurface,
-                  side: const BorderSide(color: PoslyColors.blueGray),
+                  side: BorderSide(
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),

@@ -5,6 +5,7 @@ import '../../core/api/api_client.dart';
 import '../commerce/commerce_models.dart';
 import '../commerce/commerce_repository.dart';
 import '../pos/pos_shared.dart';
+import '../../shared/posly_ui.dart';
 import 'order_models.dart';
 import 'orders_demo_data.dart';
 import 'orders_repository.dart';
@@ -187,20 +188,6 @@ class _OrdersScreenState extends State<OrdersScreen>
 
     return Column(
       children: [
-        if (widget.isDemo)
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: PoslyColors.turquoise.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Text(
-              'Modo demostración: los cambios de estado y pagos no se guardan.',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-            ),
-          ),
         Material(
           color: Theme.of(context).colorScheme.surface,
           child: TabBar(
@@ -222,16 +209,71 @@ class _OrdersScreenState extends State<OrdersScreen>
   }
 
   Widget _ordersTab() {
-    return Column(
+    final pending = _orders
+        .where((order) => order.status == 'pending_approval')
+        .length;
+    final ready = _orders
+        .where((order) => order.status == 'ready_for_pickup')
+        .length;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+        PoslyPageHeader(
+          eyebrow: 'Operación',
+          title: 'Pedidos Pick Up',
+          description:
+              'Aprueba, prepara y entrega los pedidos de la tienda en línea.',
+          actions: [
+            OutlinedButton.icon(
+              onPressed: _load,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Actualizar'),
+            ),
+          ],
+        ),
+        if (widget.isDemo) ...[
+          const SizedBox(height: 14),
+          const _DemoNotice(
+            message: 'Modo demostración: los cambios de estado y pagos no se guardan.',
+          ),
+        ],
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: PoslyMetricCard(
+                label: 'Pendientes',
+                value: '$pending',
+                hint: 'Por aprobar',
+                icon: Icons.schedule_rounded,
+                tone: PoslyTone.warning,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: PoslyMetricCard(
+                label: 'Listos',
+                value: '$ready',
+                hint: 'Para recoger',
+                icon: Icons.check_circle_outline_rounded,
+                tone: PoslyTone.success,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        PoslyPanel(
+          padding: const EdgeInsets.all(12),
           child: Row(
             children: [
               Expanded(
                 child: DropdownButtonFormField<String?>(
                   initialValue: _statusFilter,
-                  decoration: const InputDecoration(labelText: 'Estado'),
+                  decoration: const InputDecoration(
+                    labelText: 'Estado',
+                    isDense: true,
+                  ),
                   items: const [
                     DropdownMenuItem<String?>(
                       value: null,
@@ -239,7 +281,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                     ),
                     DropdownMenuItem(
                       value: 'pending_approval',
-                      child: Text('Pendiente de aprobación'),
+                      child: Text('Pendiente'),
                     ),
                     DropdownMenuItem(
                       value: 'approved',
@@ -251,7 +293,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                     ),
                     DropdownMenuItem(
                       value: 'ready_for_pickup',
-                      child: Text('Listo para recoger'),
+                      child: Text('Listo'),
                     ),
                     DropdownMenuItem(
                       value: 'delivered',
@@ -272,78 +314,74 @@ class _OrdersScreenState extends State<OrdersScreen>
                   },
                 ),
               ),
-              const SizedBox(width: 8),
-              IconButton.filledTonal(
-                tooltip: 'Actualizar',
-                onPressed: _load,
-                icon: const Icon(Icons.refresh_rounded),
-              ),
             ],
           ),
         ),
-        Expanded(
-          child: _orders.isEmpty
-              ? const Center(child: Text('No hay pedidos para este filtro.'))
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                  itemCount: _orders.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 6),
-                  itemBuilder: (context, index) {
-                    final order = _orders[index];
-                    return Card(
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: _statusColor(order.status)
-                              .withValues(alpha: 0.14),
-                          child: Icon(
-                            Icons.shopping_bag_outlined,
-                            color: _statusColor(order.status),
-                          ),
-                        ),
-                        title: Text(
-                          order.number,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        subtitle: Text(
-                          '${order.customerName ?? 'Cliente'} · '
-                          '${_statusLabel(order.status)} · '
-                          '${money(order.total)}',
-                        ),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => _openOrder(order),
-                      ),
-                    );
-                  },
-                ),
+        const SizedBox(height: 18),
+        PoslySectionHeader(
+          title: 'Bandeja reciente',
+          subtitle: '${_orders.length} en esta vista',
         ),
+        const SizedBox(height: 10),
+        if (_orders.isEmpty)
+          PoslyEmptyState(
+            icon: Icons.shopping_bag_outlined,
+            title: 'Sin pedidos',
+            message: 'No hay pedidos para el filtro seleccionado.',
+            action: TextButton.icon(
+              onPressed: _load,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Volver a cargar'),
+            ),
+          )
+        else
+          for (final order in _orders)
+            _OrderCard(
+              order: order,
+              statusColor: _statusColor(order.status),
+              statusLabel: _statusLabel(order.status),
+              onTap: () => _openOrder(order),
+            ),
       ],
     );
   }
 
   Widget _reconciliationTab() {
-    return Column(
+    final review = _reconciliation.where((row) => row.needsReview).length;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+        PoslyPageHeader(
+          eyebrow: 'Operación',
+          title: 'Conciliación de pagos',
+          description:
+              'Compara los pedidos en línea con los pagos registrados.',
+        ),
+        const SizedBox(height: 16),
+        PoslyMetricCard(
+          label: 'Por revisar',
+          value: '$review',
+          hint: 'Pedidos con diferencia',
+          icon: Icons.rule_rounded,
+          tone: review == 0 ? PoslyTone.success : PoslyTone.warning,
+        ),
+        const SizedBox(height: 16),
+        PoslyPanel(
+          padding: const EdgeInsets.all(12),
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  'Conciliación de pagos',
-                  style: Theme.of(context).textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w800),
+                child: FilterChip(
+                  label: const Text('Solo revisiones'),
+                  selected: _onlyReview,
+                  onSelected: (value) {
+                    setState(() => _onlyReview = value);
+                    _load();
+                  },
                 ),
               ),
-              FilterChip(
-                label: const Text('Solo revisar'),
-                selected: _onlyReview,
-                onSelected: (value) {
-                  setState(() => _onlyReview = value);
-                  _load();
-                },
-              ),
-              const SizedBox(width: 4),
-              IconButton.filledTonal(
+              IconButton(
                 tooltip: 'Actualizar',
                 onPressed: _load,
                 icon: const Icon(Icons.refresh_rounded),
@@ -351,47 +389,20 @@ class _OrdersScreenState extends State<OrdersScreen>
             ],
           ),
         ),
-        Expanded(
-          child: _reconciliation.isEmpty
-              ? const Center(child: Text('No hay pedidos por conciliar.'))
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                  itemCount: _reconciliation.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 6),
-                  itemBuilder: (context, index) {
-                    final row = _reconciliation[index];
-                    return Card(
-                      child: ListTile(
-                        leading: Icon(
-                          row.needsReview
-                              ? Icons.warning_amber_rounded
-                              : Icons.check_circle_outline_rounded,
-                          color: row.needsReview
-                              ? const Color(0xFFF59E0B)
-                              : const Color(0xFF22C55E),
-                        ),
-                        title: Text(
-                          row.number,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        subtitle: Text(
-                          'Total ${money(row.orderTotal)} · '
-                          'Pagado ${money(row.paidTotal)}',
-                        ),
-                        trailing: Text(
-                          money(row.difference),
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: row.needsReview
-                                ? const Color(0xFFF59E0B)
-                                : null,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
+        const SizedBox(height: 18),
+        PoslySectionHeader(
+          title: 'Pagos por pedido',
+          subtitle: '${_reconciliation.length} registros',
         ),
+        const SizedBox(height: 10),
+        if (_reconciliation.isEmpty)
+          const PoslyEmptyState(
+            icon: Icons.check_circle_outline_rounded,
+            title: 'Todo cuadrado',
+            message: 'No hay pedidos pendientes de conciliación.',
+          )
+        else
+          for (final row in _reconciliation) _ReconciliationCard(row: row),
       ],
     );
   }
@@ -415,6 +426,229 @@ class _OrdersScreenState extends State<OrdersScreen>
     'rejected' => 'Rechazado',
     _ => status,
   };
+}
+
+class _DemoNotice extends StatelessWidget {
+  const _DemoNotice({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: dark ? PoslyColors.darkSurface : PoslyColors.infoBg,
+        borderRadius: BorderRadius.circular(PoslyRadii.control),
+        border: Border.all(
+          color: dark ? PoslyColors.darkBorder : PoslyColors.infoBorder,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.science_outlined,
+            size: 17,
+            color: dark ? PoslyColors.turquoise : PoslyColors.infoText,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                color: dark ? PoslyColors.darkText : PoslyColors.infoText,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReconciliationCard extends StatelessWidget {
+  const _ReconciliationCard({required this.row});
+
+  final OrderReconciliationRow row;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tone = row.needsReview ? PoslyTone.warning : PoslyTone.success;
+
+    return PoslyPanel(
+      padding: const EdgeInsets.all(14),
+      color: theme.colorScheme.surface,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: poslyToneColor(context, tone).withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              row.needsReview
+                  ? Icons.warning_amber_rounded
+                  : Icons.check_circle_outline_rounded,
+              size: 20,
+              color: poslyToneColor(context, tone),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        row.number,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    PoslyStatusBadge(
+                      label: row.needsReview ? 'Revisar' : 'Cuadrado',
+                      tone: tone,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Total ${money(row.orderTotal)} · Pagado ${money(row.paidTotal)}',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            money(row.difference),
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+              color: row.needsReview
+                  ? PoslyColors.warningDot
+                  : theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OrderCard extends StatelessWidget {
+  const _OrderCard({
+    required this.order,
+    required this.statusColor,
+    required this.statusLabel,
+    required this.onTap,
+  });
+
+  final OnlineOrderSummary order;
+  final Color statusColor;
+  final String statusLabel;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pickup = order.pickupFrom?.toLocal();
+    final pickupLabel = pickup == null
+        ? 'Sin recolección'
+        : '${pickup.day.toString().padLeft(2, '0')}/'
+              '${pickup.month.toString().padLeft(2, '0')} · '
+              '${pickup.hour.toString().padLeft(2, '0')}:'
+              '${pickup.minute.toString().padLeft(2, '0')}';
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      order.number,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      statusLabel,
+                      style: TextStyle(
+                        color: statusColor,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                order.customerName ?? 'Cliente',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(
+                    Icons.schedule_rounded,
+                    size: 14,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(pickupLabel, style: theme.textTheme.bodySmall),
+                  ),
+                  Text(
+                    money(order.total),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _OrderDetailDialog extends StatefulWidget {

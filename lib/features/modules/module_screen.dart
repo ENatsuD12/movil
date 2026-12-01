@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
 import '../demo/demo_data.dart';
 import '../shell/posly_modules.dart';
@@ -73,30 +74,53 @@ class _ModuleScreenState extends State<ModuleScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: EdgeInsets.fromLTRB(
+        compact ? 20 : 24,
+        compact ? 18 : 24,
+        compact ? 20 : 24,
+        32,
+      ),
       children: [
         if (widget.isDemo) ...[
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primary
-                  .withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(12),
+              color: Theme.of(context).brightness == Brightness.light
+                  ? PoslyColors.infoBg
+                  : PoslyColors.darkSurface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: Theme.of(context).brightness == Brightness.light
+                    ? PoslyColors.infoBorder
+                    : PoslyColors.darkBorder,
+              ),
             ),
-            child: const Text(
-              'Modo demostración: datos de ejemplo, no se guardan.',
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.science_outlined,
+                  size: 18,
+                  color: PoslyColors.infoText,
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'Modo demostración: datos de ejemplo, no se guardan.',
+                    style: TextStyle(
+                      color: PoslyColors.infoText,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 18),
         ],
-        Text(
-          widget.module.title,
-          style: Theme.of(context).textTheme.headlineSmall
-              ?.copyWith(fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 6),
-        Text(widget.module.description),
+        _ModuleHeader(module: widget.module),
         const SizedBox(height: 22),
         if (_visibleEndpoints.isEmpty)
           const _StateCard(
@@ -204,9 +228,25 @@ class _ModuleScreenState extends State<ModuleScreen> {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '${rows.length} ${rows.length == 1 ? 'registro' : 'registros'}',
-                    style: Theme.of(context).textTheme.bodySmall,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.surface,
+                        borderRadius: BorderRadius.circular(PoslyRadii.pill),
+                        border: Border.all(
+                          color: Theme.of(context).colorScheme.outline,
+                        ),
+                      ),
+                      child: Text(
+                        '${rows.length} ${rows.length == 1 ? 'registro' : 'registros'}',
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 10),
                   ...rows.map((row) => _RecordCard(row: row)),
@@ -228,6 +268,50 @@ class _ModuleScreenState extends State<ModuleScreen> {
       if (item is Map) return Map<String, dynamic>.from(item);
       return <String, dynamic>{'registro': item};
     }).toList();
+  }
+}
+
+class _ModuleHeader extends StatelessWidget {
+  const _ModuleHeader({required this.module});
+
+  final PoslyModule module;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(PoslyRadii.card),
+        border: Border.all(color: theme.colorScheme.outline),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: PoslyColors.turquoise.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(module.icon, color: PoslyColors.turquoise, size: 24),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(module.title, style: theme.textTheme.titleLarge),
+                const SizedBox(height: 4),
+                Text(module.description, style: theme.textTheme.bodySmall),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

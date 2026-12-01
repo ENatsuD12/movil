@@ -1,5 +1,27 @@
 import 'package:flutter/material.dart';
 
+/// Grupos de navegación móvil alineados con el sidebar web, limitados a las
+/// funciones que la Especificación Maestra asigna a la operación móvil.
+enum PoslyModuleGroup { operation, catalog, inventory, purchasing, reports }
+
+extension PoslyModuleGroupLabel on PoslyModuleGroup {
+  String get label => switch (this) {
+    PoslyModuleGroup.operation => 'Operación',
+    PoslyModuleGroup.catalog => 'Catálogo',
+    PoslyModuleGroup.inventory => 'Inventario',
+    PoslyModuleGroup.purchasing => 'Compras',
+    PoslyModuleGroup.reports => 'Reportes',
+  };
+
+  IconData get icon => switch (this) {
+    PoslyModuleGroup.operation => Icons.receipt_long_outlined,
+    PoslyModuleGroup.catalog => Icons.inventory_2_outlined,
+    PoslyModuleGroup.inventory => Icons.warehouse_outlined,
+    PoslyModuleGroup.purchasing => Icons.shopping_cart_outlined,
+    PoslyModuleGroup.reports => Icons.insights_outlined,
+  };
+}
+
 class ModuleEndpoint {
   const ModuleEndpoint({
     required this.label,
@@ -20,12 +42,14 @@ class PoslyModule {
     required this.title,
     required this.description,
     required this.icon,
+    required this.group,
     required this.endpoints,
   });
 
   final String title;
   final String description;
   final IconData icon;
+  final PoslyModuleGroup group;
   final List<ModuleEndpoint> endpoints;
 
   /// Si no se pudieron cargar los permisos, la UI deja pasar y el backend
@@ -49,49 +73,65 @@ class PoslyModule {
   }
 }
 
-/// Rutas alineadas con el Reporte Técnico Integral (174 endpoints v1).
-/// Solo se incluyen `GET` globales que el módulo genérico puede consumir;
-/// las acciones por documento (devolver, cancelar, abonar) se abren desde el
-/// detalle en fases posteriores.
+/// Módulos visibles en la app móvil.
+///
+/// Se excluyen usuarios, roles, sucursales, configuración, precios/impuestos,
+/// métodos de pago, finanzas, auditoría y tienda en línea porque la
+/// especificación los asigna principalmente a la web.
 const poslyModules = <PoslyModule>[
   PoslyModule(
-    title: 'Productos y categorías',
-    description: 'Consulta el catálogo y organiza los productos de tu tienda.',
+    title: 'Punto de Venta',
+    description: 'Registra ventas, cobros, caja y clientes desde el mostrador.',
+    icon: Icons.point_of_sale_rounded,
+    group: PoslyModuleGroup.operation,
+    endpoints: [
+      ModuleEndpoint(label: 'Ventas', path: 'sales', permission: 'sales.view'),
+    ],
+  ),
+  PoslyModule(
+    title: 'Pedidos',
+    description: 'Da seguimiento a los pedidos Pick Up de la tienda.',
+    icon: Icons.shopping_bag_outlined,
+    group: PoslyModuleGroup.operation,
+    endpoints: [
+      ModuleEndpoint(
+        label: 'Pedidos',
+        path: 'online-orders',
+        permission: 'sales.view',
+      ),
+    ],
+  ),
+  PoslyModule(
+    title: 'Clientes',
+    description: 'Consulta la cartera de clientes y su saldo de crédito.',
+    icon: Icons.groups_outlined,
+    group: PoslyModuleGroup.operation,
+    endpoints: [
+      ModuleEndpoint(
+        label: 'Clientes',
+        path: 'customers',
+        permission: 'customers.view',
+      ),
+    ],
+  ),
+  PoslyModule(
+    title: 'Productos',
+    description: 'Consulta y captura productos con precio y código de barras.',
     icon: Icons.inventory_2_outlined,
+    group: PoslyModuleGroup.catalog,
     endpoints: [
       ModuleEndpoint(
         label: 'Productos',
         path: 'products',
         permission: 'catalog.products.view',
       ),
-      ModuleEndpoint(
-        label: 'Categorías',
-        path: 'categories',
-        permission: 'catalog.categories.manage',
-      ),
     ],
   ),
   PoslyModule(
-    title: 'Precios e impuestos',
-    description: 'Revisa listas de precios y perfiles fiscales vigentes.',
-    icon: Icons.sell_outlined,
-    endpoints: [
-      ModuleEndpoint(
-        label: 'Listas de precios',
-        path: 'price-lists',
-        permission: 'catalog.prices.manage',
-      ),
-      ModuleEndpoint(
-        label: 'Perfiles fiscales',
-        path: 'tax-profiles',
-        permission: 'catalog.taxes.manage',
-      ),
-    ],
-  ),
-  PoslyModule(
-    title: 'Inventario y movimientos',
-    description: 'Consulta existencias y movimientos de inventario.',
+    title: 'Inventario',
+    description: 'Existencias, movimientos, ajustes, conteos y mermas.',
     icon: Icons.warehouse_outlined,
+    group: PoslyModuleGroup.inventory,
     endpoints: [
       ModuleEndpoint(
         label: 'Inventario',
@@ -106,58 +146,10 @@ const poslyModules = <PoslyModule>[
     ],
   ),
   PoslyModule(
-    title: 'Ventas',
-    description: 'Consulta las ventas registradas en el punto de venta.',
-    icon: Icons.point_of_sale_rounded,
-    endpoints: [
-      ModuleEndpoint(label: 'Ventas', path: 'sales', permission: 'sales.view'),
-    ],
-  ),
-  PoslyModule(
-    title: 'Métodos de pago',
-    description: 'Consulta las formas de pago habilitadas para el comercio.',
-    icon: Icons.payments_outlined,
-    endpoints: [
-      ModuleEndpoint(
-        label: 'Métodos de pago',
-        path: 'payment-methods',
-        permission: 'sales.create',
-      ),
-    ],
-  ),
-  PoslyModule(
-    title: 'Caja y sesiones',
-    description: 'Consulta la sesión de caja actual y sus movimientos.',
-    icon: Icons.account_balance_wallet_outlined,
-    endpoints: [
-      ModuleEndpoint(
-        label: 'Sesión actual',
-        path: 'cash/sessions/current',
-        permission: 'cash.view',
-      ),
-      ModuleEndpoint(
-        label: 'Movimientos',
-        path: 'cash/movements',
-        permission: 'cash.view',
-      ),
-    ],
-  ),
-  PoslyModule(
-    title: 'Clientes',
-    description: 'Consulta la cartera de clientes y su saldo de crédito.',
-    icon: Icons.groups_outlined,
-    endpoints: [
-      ModuleEndpoint(
-        label: 'Clientes',
-        path: 'customers',
-        permission: 'customers.view',
-      ),
-    ],
-  ),
-  PoslyModule(
-    title: 'Proveedores y visitas',
+    title: 'Proveedores',
     description: 'Consulta proveedores y el calendario de visitas.',
     icon: Icons.local_shipping_outlined,
+    group: PoslyModuleGroup.purchasing,
     endpoints: [
       ModuleEndpoint(
         label: 'Proveedores',
@@ -172,9 +164,10 @@ const poslyModules = <PoslyModule>[
     ],
   ),
   PoslyModule(
-    title: 'Compras y reposición',
-    description: 'Revisa compras, listas de compra y productos faltantes.',
+    title: 'Compras',
+    description: 'Compras, listas de compra y productos faltantes.',
     icon: Icons.shopping_cart_outlined,
+    group: PoslyModuleGroup.purchasing,
     endpoints: [
       ModuleEndpoint(
         label: 'Compras',
@@ -194,21 +187,10 @@ const poslyModules = <PoslyModule>[
     ],
   ),
   PoslyModule(
-    title: 'Pedidos en línea',
-    description: 'Da seguimiento a los pedidos Pick Up de la tienda.',
-    icon: Icons.shopping_bag_outlined,
-    endpoints: [
-      ModuleEndpoint(
-        label: 'Pedidos',
-        path: 'online-orders',
-        permission: 'sales.view',
-      ),
-    ],
-  ),
-  PoslyModule(
     title: 'Reportes',
-    description: 'Consulta indicadores de inventario y productos vendidos.',
+    description: 'Indicadores generales de inventario y productos vendidos.',
     icon: Icons.insights_outlined,
+    group: PoslyModuleGroup.reports,
     endpoints: [
       ModuleEndpoint(
         label: 'Inventario',
@@ -234,4 +216,10 @@ int? moduleIndexForPath(String path) {
     }
   }
   return null;
+}
+
+/// Índice de página del módulo dentro del shell (0 es Dashboard).
+int? pageIndexForPath(String path) {
+  final index = moduleIndexForPath(path);
+  return index == null ? null : index + 1;
 }
