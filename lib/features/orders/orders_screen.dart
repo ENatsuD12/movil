@@ -3,12 +3,10 @@ import 'package:flutter/material.dart';
 import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
 import '../commerce/commerce_models.dart';
-import '../commerce/commerce_repository.dart';
 import '../pos/pos_shared.dart';
 import '../../shared/posly_ui.dart';
 import 'order_models.dart';
-import 'orders_demo_data.dart';
-import 'orders_repository.dart';
+import 'viewmodels/orders_view_model.dart';
 
 class OrdersScreen extends StatefulWidget {
   const OrdersScreen({
@@ -31,134 +29,57 @@ class OrdersScreen extends StatefulWidget {
 class _OrdersScreenState extends State<OrdersScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
-  late final OrdersRepository _repository;
-  late final CommerceRepository _commerce;
-  List<OnlineOrderSummary> _orders = const <OnlineOrderSummary>[];
-  List<OrderReconciliationRow> _reconciliation =
-      const <OrderReconciliationRow>[];
-  List<PaymentMethodOption> _methods = const <PaymentMethodOption>[];
-  bool _loading = true;
-  String? _error;
-  String? _statusFilter;
-  bool _onlyReview = false;
-
-  bool get _canManage =>
-      !widget.isDemo && posCan(widget.permissions, 'sales.create');
+  late final OrdersViewModel _vm;
 
   @override
   void initState() {
     super.initState();
     _tabs = TabController(length: 2, vsync: this);
-    _repository = OrdersRepository(api: widget.api, token: widget.token);
-    _commerce = CommerceRepository(api: widget.api, token: widget.token);
-    _load();
+    _vm = OrdersViewModel(
+      api: widget.api,
+      token: widget.token,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _vm.load();
   }
 
   @override
   void dispose() {
     _tabs.dispose();
+    _vm.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _orders = demoOnlineOrders
-            .where(
-              (order) => _statusFilter == null || order.status == _statusFilter,
-            )
-            .toList();
-        _methods = const [
-          PaymentMethodOption(
-            id: 'demo-cash',
-            code: 'CASH',
-            name: 'Efectivo',
-            isDigital: false,
-          ),
-        ];
-        _reconciliation = demoReconciliation;
-        _loading = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final orders = await _repository.fetchOrders(status: _statusFilter);
-      var methods = <PaymentMethodOption>[];
-      try {
-        methods = await _commerce.fetchPaymentMethods();
-      } on ApiException {
-        methods = <PaymentMethodOption>[];
-      }
-      final reconciliation = await _repository.fetchReconciliation(
-        onlyReview: _onlyReview,
-      );
-      if (!mounted) return;
-      setState(() {
-        _orders = orders;
-        _methods = methods;
-        _reconciliation = reconciliation;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
-  }
-
   Future<void> _openOrder(OnlineOrderSummary order) async {
-    if (widget.isDemo) {
-      await showDialog<void>(
-        context: context,
-        builder: (context) => _OrderDetailDialog(
-          repository: _repository,
-          methods: _methods,
-          initial: demoOnlineOrderDetail,
-          payments: demoOrderPayments,
-          canManage: false,
-          onChange: _load,
-        ),
+    final opened = await _vm.openOrder(order.id);
+    if (!mounted) return;
+    if (!opened) {
+      posSnack(
+        context,
+        _vm.error ?? 'No se pudo cargar el pedido.',
+        error: true,
       );
       return;
     }
-
-    try {
-      final detail = await _repository.fetchOrder(order.id);
-      OnlineOrderPayments payments;
-      try {
-        payments = await _repository.fetchPayments(order.id);
-      } on ApiException {
-        payments = const OnlineOrderPayments();
-      }
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => _OrderDetailDialog(
-          repository: _repository,
-          methods: _methods,
-          initial: detail,
-          payments: payments,
-          canManage: _canManage,
-          onChange: _load,
-        ),
-      );
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
-    }
+    await showDialog<void>(
+      context: context,
+      builder: (context) =>
+          _OrderDetailDialog(viewModel: _vm, onChange: _vm.load),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) return const Center(child: CircularProgressIndicator());
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -172,10 +93,10 @@ class _OrdersScreenState extends State<OrdersScreen>
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: _load,
+                  onPressed: _vm.load,
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar'),
                 ),
@@ -209,13 +130,6 @@ class _OrdersScreenState extends State<OrdersScreen>
   }
 
   Widget _ordersTab() {
-    final pending = _orders
-        .where((order) => order.status == 'pending_approval')
-        .length;
-    final ready = _orders
-        .where((order) => order.status == 'ready_for_pickup')
-        .length;
-
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
       children: [
@@ -226,7 +140,7 @@ class _OrdersScreenState extends State<OrdersScreen>
               'Aprueba, prepara y entrega los pedidos de la tienda en línea.',
           actions: [
             OutlinedButton.icon(
-              onPressed: _load,
+              onPressed: _vm.load,
               icon: const Icon(Icons.refresh_rounded, size: 18),
               label: const Text('Actualizar'),
             ),
@@ -244,7 +158,7 @@ class _OrdersScreenState extends State<OrdersScreen>
             Expanded(
               child: PoslyMetricCard(
                 label: 'Pendientes',
-                value: '$pending',
+                value: '${_vm.pendingCount}',
                 hint: 'Por aprobar',
                 icon: Icons.schedule_rounded,
                 tone: PoslyTone.warning,
@@ -254,7 +168,7 @@ class _OrdersScreenState extends State<OrdersScreen>
             Expanded(
               child: PoslyMetricCard(
                 label: 'Listos',
-                value: '$ready',
+                value: '${_vm.readyCount}',
                 hint: 'Para recoger',
                 icon: Icons.check_circle_outline_rounded,
                 tone: PoslyTone.success,
@@ -269,7 +183,7 @@ class _OrdersScreenState extends State<OrdersScreen>
             children: [
               Expanded(
                 child: DropdownButtonFormField<String?>(
-                  initialValue: _statusFilter,
+                  initialValue: _vm.statusFilter,
                   decoration: const InputDecoration(
                     labelText: 'Estado',
                     isDense: true,
@@ -308,10 +222,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                       child: Text('Rechazado'),
                     ),
                   ],
-                  onChanged: (value) {
-                    setState(() => _statusFilter = value);
-                    _load();
-                  },
+                  onChanged: _vm.setStatusFilter,
                 ),
               ),
             ],
@@ -320,22 +231,22 @@ class _OrdersScreenState extends State<OrdersScreen>
         const SizedBox(height: 18),
         PoslySectionHeader(
           title: 'Bandeja reciente',
-          subtitle: '${_orders.length} en esta vista',
+          subtitle: '${_vm.orders.length} en esta vista',
         ),
         const SizedBox(height: 10),
-        if (_orders.isEmpty)
+        if (_vm.orders.isEmpty)
           PoslyEmptyState(
             icon: Icons.shopping_bag_outlined,
             title: 'Sin pedidos',
             message: 'No hay pedidos para el filtro seleccionado.',
             action: TextButton.icon(
-              onPressed: _load,
+              onPressed: _vm.load,
               icon: const Icon(Icons.refresh_rounded),
               label: const Text('Volver a cargar'),
             ),
           )
         else
-          for (final order in _orders)
+          for (final order in _vm.orders)
             _OrderCard(
               order: order,
               statusColor: _statusColor(order.status),
@@ -347,7 +258,7 @@ class _OrdersScreenState extends State<OrdersScreen>
   }
 
   Widget _reconciliationTab() {
-    final review = _reconciliation.where((row) => row.needsReview).length;
+    final review = _vm.reviewCount;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
@@ -374,16 +285,13 @@ class _OrdersScreenState extends State<OrdersScreen>
               Expanded(
                 child: FilterChip(
                   label: const Text('Solo revisiones'),
-                  selected: _onlyReview,
-                  onSelected: (value) {
-                    setState(() => _onlyReview = value);
-                    _load();
-                  },
+                  selected: _vm.onlyReview,
+                  onSelected: _vm.setOnlyReview,
                 ),
               ),
               IconButton(
                 tooltip: 'Actualizar',
-                onPressed: _load,
+                onPressed: _vm.load,
                 icon: const Icon(Icons.refresh_rounded),
               ),
             ],
@@ -392,17 +300,17 @@ class _OrdersScreenState extends State<OrdersScreen>
         const SizedBox(height: 18),
         PoslySectionHeader(
           title: 'Pagos por pedido',
-          subtitle: '${_reconciliation.length} registros',
+          subtitle: '${_vm.reconciliation.length} registros',
         ),
         const SizedBox(height: 10),
-        if (_reconciliation.isEmpty)
+        if (_vm.reconciliation.isEmpty)
           const PoslyEmptyState(
             icon: Icons.check_circle_outline_rounded,
             title: 'Todo cuadrado',
             message: 'No hay pedidos pendientes de conciliación.',
           )
         else
-          for (final row in _reconciliation) _ReconciliationCard(row: row),
+          for (final row in _vm.reconciliation) _ReconciliationCard(row: row),
       ],
     );
   }
@@ -652,20 +560,9 @@ class _OrderCard extends StatelessWidget {
 }
 
 class _OrderDetailDialog extends StatefulWidget {
-  const _OrderDetailDialog({
-    required this.repository,
-    required this.methods,
-    required this.initial,
-    required this.payments,
-    required this.canManage,
-    required this.onChange,
-  });
+  const _OrderDetailDialog({required this.viewModel, required this.onChange});
 
-  final OrdersRepository repository;
-  final List<PaymentMethodOption> methods;
-  final OnlineOrderDetail initial;
-  final OnlineOrderPayments payments;
-  final bool canManage;
+  final OrdersViewModel viewModel;
   final VoidCallback onChange;
 
   @override
@@ -673,56 +570,38 @@ class _OrderDetailDialog extends StatefulWidget {
 }
 
 class _OrderDetailDialogState extends State<_OrderDetailDialog> {
-  late OnlineOrderDetail _detail = widget.initial;
-  late OnlineOrderPayments _payments = widget.payments;
-  bool _busy = false;
-
-  Future<void> _reload() async {
-    final detail = await widget.repository.fetchOrder(_detail.summary.id);
-    var payments = _payments;
-    try {
-      payments = await widget.repository.fetchPayments(_detail.summary.id);
-    } on ApiException {
-      payments = _payments;
-    }
-    if (!mounted) return;
-    setState(() {
-      _detail = detail;
-      _payments = payments;
-    });
-    widget.onChange();
-  }
+  OrdersViewModel get _vm => widget.viewModel;
 
   Future<void> _action(String action) async {
-    setState(() => _busy = true);
-    try {
-      switch (action) {
-        case 'approve':
-          await widget.repository.approve(_detail.summary.id);
-        case 'prepare':
-          await widget.repository.prepare(_detail.summary.id);
-        case 'ready':
-          await widget.repository.ready(_detail.summary.id);
-        case 'reject':
-          final note = await _askNote('Rechazar pedido');
-          if (note == null) return;
-          await widget.repository.reject(_detail.summary.id, note: note);
-        case 'cancel':
-          final note = await _askNote('Cancelar pedido');
-          if (note == null) return;
-          await widget.repository.cancel(_detail.summary.id, note: note);
-        case 'deliver':
-          final delivered = await _deliver();
-          if (!delivered) return;
-        case 'payment':
-          final paid = await _recordPayment();
-          if (!paid) return;
-      }
-      await _reload();
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
+    final bool ok;
+    switch (action) {
+      case 'approve':
+        ok = await _vm.approve();
+      case 'prepare':
+        ok = await _vm.prepare();
+      case 'ready':
+        ok = await _vm.ready();
+      case 'reject':
+        final note = await _askNote('Rechazar pedido');
+        if (note == null) return;
+        ok = await _vm.reject(note: note);
+      case 'cancel':
+        final note = await _askNote('Cancelar pedido');
+        if (note == null) return;
+        ok = await _vm.cancel(note: note);
+      case 'deliver':
+        ok = await _deliver();
+      case 'payment':
+        ok = await _recordPayment();
+      default:
+        return;
+    }
+
+    if (!mounted) return;
+    if (ok) {
+      widget.onChange();
+    } else if (_vm.error != null) {
+      posSnack(context, _vm.error!, error: true);
     }
   }
 
@@ -753,9 +632,10 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
   }
 
   Future<bool> _deliver() async {
-    String? methodId = widget.methods.isEmpty ? null : widget.methods.first.id;
+    String? methodId = _vm.methods.isEmpty ? null : _vm.methods.first.id;
     final received = TextEditingController();
-    final prepaid = _payments.isPaid;
+    final prepaid = _vm.payments.isPaid;
+    final detail = _vm.detail!;
 
     final save = await showDialog<bool>(
       context: context,
@@ -768,8 +648,8 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Total: ${money(_detail.summary.total)} · '
-                  'Pagado en línea: ${money(_payments.paidTotal)}',
+                  'Total: ${money(detail.summary.total)} · '
+                  'Pagado en línea: ${money(_vm.payments.paidTotal)}',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 if (!prepaid) ...[
@@ -780,7 +660,7 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                       labelText: 'Método de pago',
                     ),
                     items: [
-                      for (final method in widget.methods)
+                      for (final method in _vm.methods)
                         DropdownMenuItem(
                           value: method.id,
                           child: Text(method.name),
@@ -826,12 +706,11 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
     final receivedValue = received.text.trim().isEmpty
         ? null
         : double.tryParse(received.text.replaceAll(',', '.'));
-    final result = await widget.repository.deliver(
-      _detail.summary.id,
+    final result = await _vm.deliver(
       paymentMethodId: prepaid ? null : methodId,
       receivedAmount: receivedValue,
     );
-    if (!mounted) return false;
+    if (!mounted || result == null) return false;
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -854,7 +733,7 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
   Future<bool> _recordPayment() async {
     final amount = TextEditingController();
     final reference = TextEditingController();
-    String? methodId = widget.methods.isEmpty ? null : widget.methods.first.id;
+    String? methodId = _vm.methods.isEmpty ? null : _vm.methods.first.id;
 
     final save = await showDialog<bool>(
       context: context,
@@ -883,7 +762,7 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                     labelText: 'Método de pago',
                   ),
                   items: [
-                    for (final method in widget.methods)
+                    for (final method in _vm.methods)
                       DropdownMenuItem(
                         value: method.id,
                         child: Text(method.name),
@@ -924,30 +803,34 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
     if (amountText.isEmpty || double.tryParse(amountText) == null) {
       return false;
     }
-    await widget.repository.recordPayment(
-      _detail.summary.id,
+    return _vm.recordPayment(
       amount: amountText,
       paymentMethodId: methodId,
       reference: reference.text,
     );
-    return true;
   }
 
   @override
   Widget build(BuildContext context) {
-    final status = _detail.summary.status;
-    final canPayOnline =
-        widget.canManage &&
-        _payments.paidTotal > 0 &&
-        !_payments.isPaid &&
-        (status == 'approved' ||
-            status == 'preparing' ||
-            status == 'ready_for_pickup');
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) {
+        final detail = _vm.detail;
+        if (detail == null) return const SizedBox.shrink();
+        return _buildDialog(context, detail);
+      },
+    );
+  }
+
+  Widget _buildDialog(BuildContext context, OnlineOrderDetail detail) {
+    final status = detail.summary.status;
+    final busy = _vm.detailBusy;
+    final canManage = _vm.canManage;
 
     return AlertDialog(
       title: Row(
         children: [
-          Expanded(child: Text(_detail.summary.number)),
+          Expanded(child: Text(detail.summary.number)),
           Chip(label: Text(_statusLabel(status))),
         ],
       ),
@@ -957,20 +840,20 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
           shrinkWrap: true,
           children: [
             Text(
-              '${_detail.customerName ?? 'Cliente'}'
-              '${_detail.customerPhone == null ? '' : ' · ${_detail.customerPhone}'}',
+              '${detail.customerName ?? 'Cliente'}'
+              '${detail.customerPhone == null ? '' : ' · ${detail.customerPhone}'}',
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
             Text(
-              'Recoger: ${posDate(_detail.summary.pickupFrom)} — '
-              '${posDate(_detail.summary.pickupUntil)}',
+              'Recoger: ${posDate(detail.summary.pickupFrom)} — '
+              '${posDate(detail.summary.pickupUntil)}',
             ),
             Text(
-              'Total: ${money(_detail.summary.total)} · '
-              'Pagado: ${money(_payments.paidTotal)}',
+              'Total: ${money(detail.summary.total)} · '
+              'Pagado: ${money(_vm.payments.paidTotal)}',
             ),
             const Divider(height: 20),
-            for (final item in _detail.items)
+            for (final item in detail.items)
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -989,7 +872,7 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
               style: Theme.of(context).textTheme.titleSmall
                   ?.copyWith(fontWeight: FontWeight.w800),
             ),
-            for (final entry in _detail.history)
+            for (final entry in detail.history)
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -1007,43 +890,43 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
           onPressed: () => Navigator.pop(context),
           child: const Text('Cerrar'),
         ),
-        if (canPayOnline)
+        if (_vm.canRegisterPayment)
           OutlinedButton.icon(
-            onPressed: _busy ? null : () => _action('payment'),
+            onPressed: busy ? null : () => _action('payment'),
             icon: const Icon(Icons.payments_outlined),
             label: const Text('Registrar pago'),
           ),
-        if (widget.canManage && status == 'pending_approval')
+        if (canManage && status == 'pending_approval')
           FilledButton(
-            onPressed: _busy ? null : () => _action('approve'),
+            onPressed: busy ? null : () => _action('approve'),
             child: const Text('Aprobar'),
           ),
-        if (widget.canManage && status == 'pending_approval')
+        if (canManage && status == 'pending_approval')
           TextButton(
-            onPressed: _busy ? null : () => _action('reject'),
+            onPressed: busy ? null : () => _action('reject'),
             child: const Text('Rechazar'),
           ),
-        if (widget.canManage && status == 'approved')
+        if (canManage && status == 'approved')
           FilledButton(
-            onPressed: _busy ? null : () => _action('prepare'),
+            onPressed: busy ? null : () => _action('prepare'),
             child: const Text('Preparar'),
           ),
-        if (widget.canManage && status == 'preparing')
+        if (canManage && status == 'preparing')
           FilledButton(
-            onPressed: _busy ? null : () => _action('ready'),
+            onPressed: busy ? null : () => _action('ready'),
             child: const Text('Listo'),
           ),
-        if (widget.canManage && status == 'ready_for_pickup')
+        if (canManage && status == 'ready_for_pickup')
           FilledButton(
-            onPressed: _busy ? null : () => _action('deliver'),
+            onPressed: busy ? null : () => _action('deliver'),
             child: const Text('Entregar'),
           ),
-        if (widget.canManage &&
+        if (canManage &&
             (status == 'approved' ||
                 status == 'preparing' ||
                 status == 'ready_for_pickup'))
           TextButton(
-            onPressed: _busy ? null : () => _action('cancel'),
+            onPressed: busy ? null : () => _action('cancel'),
             child: const Text('Cancelar'),
           ),
       ],

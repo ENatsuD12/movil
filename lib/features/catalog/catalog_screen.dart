@@ -1,15 +1,12 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
 import '../commerce/commerce_models.dart';
-import '../pos/pos_demo_data.dart';
 import '../pos/pos_shared.dart';
 import 'catalog_models.dart';
-import 'catalog_repository.dart';
+import 'viewmodels/catalog_view_model.dart';
 
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen({
@@ -30,82 +27,34 @@ class CatalogScreen extends StatefulWidget {
 }
 
 class _CatalogScreenState extends State<CatalogScreen> {
-  late final CatalogRepository _repository;
+  late final CatalogViewModel _vm;
   final _searchController = TextEditingController();
-  Timer? _debounce;
-  List<ProductOption> _products = const <ProductOption>[];
-  CatalogOptions _options = const CatalogOptions();
-  bool _loading = true;
-  String? _error;
 
-  bool get _canCreate =>
-      !widget.isDemo && posCan(widget.permissions, 'catalog.products.create');
+  bool get _canCreate => _vm.canCreate;
 
-  bool get _canEdit =>
-      !widget.isDemo && posCan(widget.permissions, 'catalog.products.update');
+  bool get _canEdit => _vm.canEdit;
 
   @override
   void initState() {
     super.initState();
-    _repository = CatalogRepository(api: widget.api, token: widget.token);
-    _load();
+    _vm = CatalogViewModel(
+      api: widget.api,
+      token: widget.token,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _vm.load();
   }
 
   @override
   void dispose() {
-    _debounce?.cancel();
     _searchController.dispose();
+    _vm.dispose();
     super.dispose();
   }
 
-  Future<void> _load([String search = '']) async {
-    if (widget.isDemo) {
-      final term = search.trim().toLowerCase();
-      if (!mounted) return;
-      setState(() {
-        _products = demoPosProducts.where((product) {
-          return product.name.toLowerCase().contains(term) ||
-              (product.sku?.toLowerCase().contains(term) ?? false) ||
-              (product.barcode?.toLowerCase().contains(term) ?? false);
-        }).toList();
-        _options = _demoOptions;
-        _loading = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final products = await _repository.searchProducts(search);
-      var options = const CatalogOptions();
-      try {
-        options = await _repository.fetchOptions();
-      } on ApiException {
-        options = const CatalogOptions();
-      }
-      if (!mounted) return;
-      setState(() {
-        _products = products;
-        _options = options;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
-  }
-
   void _onSearchChanged(String value) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () {
-      _load(value);
-    });
+    _vm.onSearchChanged(value);
   }
 
   Future<String?> _scanBarcode(BuildContext context) async {
@@ -156,7 +105,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final code = await _scanBarcode(context);
     if (code == null || !mounted) return;
     _searchController.text = code;
-    await _load(code);
+    await _vm.load(code);
   }
 
   Future<void> _openForm([ProductOption? product]) async {
@@ -182,10 +131,11 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
     ProductDetail? detail;
     if (product != null) {
-      try {
-        detail = await _repository.fetchProduct(product.id);
-      } on ApiException catch (error) {
-        if (mounted) posSnack(context, error.message, error: true);
+      detail = await _vm.fetchDetail(product.id);
+      if (detail == null) {
+        if (mounted) {
+          posSnack(context, _vm.error ?? 'No se pudo cargar el producto.', error: true);
+        }
         return;
       }
     }
@@ -194,35 +144,36 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final draft = await showDialog<ProductDraft>(
       context: context,
       builder: (context) => _ProductFormDialog(
-        options: _options,
+        options: _vm.options,
         product: detail,
         onScanBarcode: _scanBarcode,
       ),
     );
     if (draft == null) return;
 
-    try {
-      if (detail == null) {
-        await _repository.createProduct(draft);
-      } else {
-        await _repository.updateProduct(detail.id, draft);
-      }
-      await _load(_searchController.text);
-      if (mounted) {
-        posSnack(
-          context,
-          detail == null ? 'Producto creado.' : 'Producto actualizado.',
-        );
-      }
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
+    final saved = await _vm.save(detail: detail, draft: draft);
+    if (!mounted) return;
+    if (saved) {
+      posSnack(
+        context,
+        detail == null ? 'Producto creado.' : 'Producto actualizado.',
+      );
+    } else {
+      posSnack(context, _vm.error ?? 'No se pudo guardar el producto.', error: true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) return const Center(child: CircularProgressIndicator());
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -236,10 +187,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: () => _load(_searchController.text),
+                  onPressed: () => _vm.load(_searchController.text),
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar'),
                 ),
@@ -283,14 +234,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
           ),
         ),
         Expanded(
-          child: _products.isEmpty
+          child: _vm.products.isEmpty
               ? const Center(child: Text('No hay productos para mostrar.'))
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: _products.length,
+                  itemCount: _vm.products.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
-                    final product = _products[index];
+                    final product = _vm.products[index];
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
@@ -691,11 +642,3 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
     );
   }
 }
-
-const _demoOptions = CatalogOptions(
-  categories: [CatalogOptionItem(id: 'demo-cat', name: 'Abarrotes')],
-  brands: [CatalogOptionItem(id: 'demo-brand', name: 'Genérica')],
-  units: [CatalogOptionItem(id: 'demo-pza', name: 'Pieza', symbol: 'PZA')],
-  taxProfiles: [CatalogOptionItem(id: 'demo-iva', name: 'IVA 16%')],
-  priceLists: [CatalogOptionItem(id: 'demo-price', name: 'Precio general')],
-);

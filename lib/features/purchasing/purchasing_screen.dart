@@ -2,12 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
-import '../catalog/catalog_repository.dart';
-import '../commerce/commerce_repository.dart';
 import 'purchases_tab.dart';
 import 'purchasing_repository.dart';
 import 'replenishment_tab.dart';
 import 'suppliers_tab.dart';
+import 'viewmodels/purchasing_view_model.dart';
 import 'visits_tab.dart';
 
 class PurchasingScreen extends StatefulWidget {
@@ -31,30 +30,48 @@ class PurchasingScreen extends StatefulWidget {
 class _PurchasingScreenState extends State<PurchasingScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
-  late final PurchasingRepository _repository;
-  late final CatalogRepository _catalog;
-  late final CommerceRepository _commerce;
+  late final PurchasingViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 4, vsync: this);
-    _repository = PurchasingRepository(api: widget.api, token: widget.token);
-    _catalog = CatalogRepository(api: widget.api, token: widget.token);
-    _commerce = CommerceRepository(api: widget.api, token: widget.token);
+    _vm = PurchasingViewModel(
+      api: widget.api,
+      token: widget.token,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _tabs = TabController(length: PurchasingViewModel.tabCount, vsync: this);
+    _tabs.addListener(_onTabChanged);
+  }
+
+  void _onTabChanged() {
+    if (_tabs.indexIsChanging) return;
+    _vm.selectTab(_tabs.index);
   }
 
   @override
   void dispose() {
+    _tabs.removeListener(_onTabChanged);
     _tabs.dispose();
+    _vm.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    final PurchasingRepository repository = _vm.repository;
+
     return Column(
       children: [
-        if (widget.isDemo)
+        if (_vm.isDemo)
           Container(
             width: double.infinity,
             margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -91,27 +108,27 @@ class _PurchasingScreenState extends State<PurchasingScreen>
             controller: _tabs,
             children: [
               SuppliersTab(
-                repository: _repository,
-                isDemo: widget.isDemo,
-                permissions: widget.permissions,
+                repository: repository,
+                isDemo: _vm.isDemo,
+                permissions: _vm.permissions,
               ),
               VisitsOffersTab(
-                repository: _repository,
-                catalog: _catalog,
-                isDemo: widget.isDemo,
-                permissions: widget.permissions,
+                repository: repository,
+                catalog: _vm.catalog,
+                isDemo: _vm.isDemo,
+                permissions: _vm.permissions,
               ),
               PurchasesTab(
-                repository: _repository,
-                commerce: _commerce,
-                catalog: _catalog,
-                isDemo: widget.isDemo,
-                permissions: widget.permissions,
+                repository: repository,
+                commerce: _vm.commerce,
+                catalog: _vm.catalog,
+                isDemo: _vm.isDemo,
+                permissions: _vm.permissions,
               ),
               ReplenishmentTab(
-                repository: _repository,
-                isDemo: widget.isDemo,
-                permissions: widget.permissions,
+                repository: repository,
+                isDemo: _vm.isDemo,
+                permissions: _vm.permissions,
               ),
             ],
           ),

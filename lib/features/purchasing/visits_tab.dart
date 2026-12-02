@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../../app/posly_theme.dart';
-import '../../core/api/api_client.dart';
 import '../catalog/catalog_repository.dart';
 import '../commerce/commerce_models.dart';
-import 'purchasing_demo_data.dart';
 import 'purchasing_models.dart';
 import 'purchasing_repository.dart';
 import 'purchasing_shared.dart';
+import 'viewmodels/visits_view_model.dart';
 
 class VisitsOffersTab extends StatefulWidget {
   const VisitsOffersTab({
@@ -28,68 +27,36 @@ class VisitsOffersTab extends StatefulWidget {
 }
 
 class _VisitsOffersTabState extends State<VisitsOffersTab> {
-  List<SupplierVisitSummary> _visits = const <SupplierVisitSummary>[];
-  List<SupplierOffer> _offers = const <SupplierOffer>[];
-  List<SupplierSummary> _suppliers = const <SupplierSummary>[];
-  bool _loading = true;
-  String? _error;
-
-  bool get _canManage =>
-      !widget.isDemo && purchasingCan(widget.permissions, 'suppliers.manage');
+  late final VisitsViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _vm = VisitsViewModel(
+      repository: widget.repository,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _vm.load();
   }
 
-  Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _visits = demoVisits;
-        _offers = demoOffers;
-        _suppliers = demoSuppliers;
-        _loading = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final visits = await widget.repository.fetchVisits();
-      final offers = await widget.repository.fetchOffers();
-      final suppliers = await widget.repository.fetchSuppliers();
-      if (!mounted) return;
-      setState(() {
-        _visits = visits;
-        _offers = offers;
-        _suppliers = suppliers;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
+  @override
+  void dispose() {
+    _vm.dispose();
+    super.dispose();
   }
 
   Future<void> _createVisit() async {
-    if (!_canManage) {
+    if (!_vm.canManage) {
       purchasingSnack(context, 'No tienes permiso para crear visitas.');
       return;
     }
-    if (_suppliers.isEmpty) {
+    if (_vm.suppliers.isEmpty) {
       purchasingSnack(context, 'Primero registra un proveedor.', error: true);
       return;
     }
 
-    var supplierId = _suppliers.first.id;
+    var supplierId = _vm.suppliers.first.id;
     DateTime? scheduledFor;
     final notes = TextEditingController();
 
@@ -107,7 +74,7 @@ class _VisitsOffersTabState extends State<VisitsOffersTab> {
                   initialValue: supplierId,
                   decoration: const InputDecoration(labelText: 'Proveedor'),
                   items: [
-                    for (final supplier in _suppliers)
+                    for (final supplier in _vm.suppliers)
                       DropdownMenuItem(
                         value: supplier.id,
                         child: Text(supplier.tradeName),
@@ -165,29 +132,32 @@ class _VisitsOffersTabState extends State<VisitsOffersTab> {
     );
 
     if (save != true) return;
-    try {
-      await widget.repository.createVisit(
-        supplierId: supplierId,
-        scheduledFor: scheduledFor,
-        notes: notes.text,
+    final created = await _vm.createVisit(
+      supplierId: supplierId,
+      scheduledFor: scheduledFor,
+      notes: notes.text,
+    );
+    if (!mounted) return;
+    if (!created) {
+      purchasingSnack(
+        context,
+        _vm.error ?? 'No se pudo crear la visita.',
+        error: true,
       );
-      await _load();
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
     }
   }
 
   Future<void> _createOffer() async {
-    if (!_canManage) {
+    if (!_vm.canManage) {
       purchasingSnack(context, 'No tienes permiso para crear ofertas.');
       return;
     }
-    if (_suppliers.isEmpty) {
+    if (_vm.suppliers.isEmpty) {
       purchasingSnack(context, 'Primero registra un proveedor.', error: true);
       return;
     }
 
-    var supplierId = _suppliers.first.id;
+    var supplierId = _vm.suppliers.first.id;
     ProductOption? product;
     final price = TextEditingController();
     final factor = TextEditingController(text: '1');
@@ -206,7 +176,7 @@ class _VisitsOffersTabState extends State<VisitsOffersTab> {
                   initialValue: supplierId,
                   decoration: const InputDecoration(labelText: 'Proveedor'),
                   items: [
-                    for (final supplier in _suppliers)
+                    for (final supplier in _vm.suppliers)
                       DropdownMenuItem(
                         value: supplier.id,
                         child: Text(supplier.tradeName),
@@ -276,34 +246,36 @@ class _VisitsOffersTabState extends State<VisitsOffersTab> {
       if (mounted) purchasingSnack(context, 'Selecciona producto y precio.');
       return;
     }
-    try {
-      await widget.repository.createOffer(
-        supplierId: supplierId,
-        productId: product!.id,
-        price: price.text.trim().replaceAll(',', '.'),
-        factor: factor.text.trim().isEmpty ? '1' : factor.text.trim(),
+    final created = await _vm.createOffer(
+      supplierId: supplierId,
+      productId: product!.id,
+      price: price.text.trim().replaceAll(',', '.'),
+      factor: factor.text.trim().isEmpty ? '1' : factor.text.trim(),
+    );
+    if (!mounted) return;
+    if (!created) {
+      purchasingSnack(
+        context,
+        _vm.error ?? 'No se pudo crear la oferta.',
+        error: true,
       );
-      await _load();
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
     }
   }
 
   Future<void> _decideOffer(SupplierOffer offer, bool approve) async {
-    try {
-      if (approve) {
-        await widget.repository.approveOffer(offer.id);
-      } else {
-        await widget.repository.rejectOffer(offer.id);
-      }
-      await _load();
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
+    final decided = await _vm.decideOffer(offer, approve);
+    if (!mounted) return;
+    if (!decided) {
+      purchasingSnack(
+        context,
+        _vm.error ?? 'No se pudo actualizar la oferta.',
+        error: true,
+      );
     }
   }
 
   Future<void> _openVisit(SupplierVisitSummary visit) async {
-    if (widget.isDemo) {
+    if (_vm.isDemo) {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
@@ -320,28 +292,38 @@ class _VisitsOffersTabState extends State<VisitsOffersTab> {
       return;
     }
 
-    try {
-      final detail = await widget.repository.fetchVisit(visit.id);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => _VisitDetailDialog(
-          repository: widget.repository,
-          catalog: widget.catalog,
-          initial: detail,
-          canManage: _canManage,
-          onChange: _load,
-        ),
+    final opened = await _vm.openVisit(visit.id);
+    if (!mounted) return;
+    if (!opened) {
+      purchasingSnack(
+        context,
+        _vm.error ?? 'No se pudo cargar la visita.',
+        error: true,
       );
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
+      return;
     }
+
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _VisitDetailDialog(
+        viewModel: _vm,
+        catalog: widget.catalog,
+        onChange: _vm.load,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) return const Center(child: CircularProgressIndicator());
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -355,10 +337,10 @@ class _VisitsOffersTabState extends State<VisitsOffersTab> {
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: _load,
+                  onPressed: _vm.load,
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar'),
                 ),
@@ -382,14 +364,14 @@ class _VisitsOffersTabState extends State<VisitsOffersTab> {
               ),
             ),
             FilledButton.icon(
-              onPressed: _canManage ? _createOffer : null,
+              onPressed: _vm.canManage ? _createOffer : null,
               icon: const Icon(Icons.add_rounded),
               label: const Text('Nueva oferta'),
             ),
           ],
         ),
         const SizedBox(height: 8),
-        if (_offers.isEmpty)
+        if (_vm.offers.isEmpty)
           const Card(
             child: Padding(
               padding: EdgeInsets.all(20),
@@ -397,7 +379,7 @@ class _VisitsOffersTabState extends State<VisitsOffersTab> {
             ),
           )
         else
-          for (final offer in _offers)
+          for (final offer in _vm.offers)
             Card(
               margin: const EdgeInsets.only(bottom: 6),
               child: ListTile(
@@ -410,7 +392,7 @@ class _VisitsOffersTabState extends State<VisitsOffersTab> {
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 subtitle: Text(offer.supplierName),
-                trailing: _canManage
+                trailing: _vm.canManage
                     ? Wrap(
                         spacing: 4,
                         children: [
@@ -446,14 +428,14 @@ class _VisitsOffersTabState extends State<VisitsOffersTab> {
               ),
             ),
             FilledButton.icon(
-              onPressed: _canManage ? _createVisit : null,
+              onPressed: _vm.canManage ? _createVisit : null,
               icon: const Icon(Icons.event_available_outlined),
               label: const Text('Nueva visita'),
             ),
           ],
         ),
         const SizedBox(height: 8),
-        if (_visits.isEmpty)
+        if (_vm.visits.isEmpty)
           const Card(
             child: Padding(
               padding: EdgeInsets.all(20),
@@ -461,7 +443,7 @@ class _VisitsOffersTabState extends State<VisitsOffersTab> {
             ),
           )
         else
-          for (final visit in _visits)
+          for (final visit in _vm.visits)
             Card(
               margin: const EdgeInsets.only(bottom: 6),
               child: ListTile(
@@ -488,17 +470,13 @@ class _VisitsOffersTabState extends State<VisitsOffersTab> {
 
 class _VisitDetailDialog extends StatefulWidget {
   const _VisitDetailDialog({
-    required this.repository,
+    required this.viewModel,
     required this.catalog,
-    required this.initial,
-    required this.canManage,
     required this.onChange,
   });
 
-  final PurchasingRepository repository;
+  final VisitsViewModel viewModel;
   final CatalogRepository catalog;
-  final SupplierVisitDetail initial;
-  final bool canManage;
   final VoidCallback onChange;
 
   @override
@@ -506,25 +484,17 @@ class _VisitDetailDialog extends StatefulWidget {
 }
 
 class _VisitDetailDialogState extends State<_VisitDetailDialog> {
-  late SupplierVisitDetail _detail = widget.initial;
-  bool _busy = false;
-
-  Future<void> _reload() async {
-    final detail = await widget.repository.fetchVisit(_detail.summary.id);
-    if (!mounted) return;
-    setState(() => _detail = detail);
-    widget.onChange();
-  }
-
   Future<void> _setStatus(String status) async {
-    setState(() => _busy = true);
-    try {
-      await widget.repository.updateVisit(_detail.summary.id, status: status);
-      await _reload();
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
+    final changed = await widget.viewModel.setStatus(status);
+    if (!mounted) return;
+    if (changed) {
+      widget.onChange();
+    } else {
+      purchasingSnack(
+        context,
+        widget.viewModel.error ?? 'No se pudo actualizar la visita.',
+        error: true,
+      );
     }
   }
 
@@ -629,87 +599,112 @@ class _VisitDetailDialogState extends State<_VisitDetailDialog> {
     );
 
     if (save != true) return;
-    try {
-      await widget.repository.addVisitItem(
-        visitId: _detail.summary.id,
-        productId: product.id,
-        offered: double.tryParse(offered.text.replaceAll(',', '.')) ?? 0,
-        purchased: double.tryParse(purchased.text.replaceAll(',', '.')) ?? 0,
-        pending: double.tryParse(pending.text.replaceAll(',', '.')) ?? 0,
-        offeredPrice: price.text.trim().isEmpty
-            ? null
-            : double.tryParse(price.text.replaceAll(',', '.')),
-        status: status,
+    final added = await widget.viewModel.addVisitItem(
+      productId: product.id,
+      offered: double.tryParse(offered.text.replaceAll(',', '.')) ?? 0,
+      purchased: double.tryParse(purchased.text.replaceAll(',', '.')) ?? 0,
+      pending: double.tryParse(pending.text.replaceAll(',', '.')) ?? 0,
+      offeredPrice: price.text.trim().isEmpty
+          ? null
+          : double.tryParse(price.text.replaceAll(',', '.')),
+      status: status,
+    );
+    if (!mounted) return;
+    if (added) {
+      widget.onChange();
+    } else {
+      purchasingSnack(
+        context,
+        widget.viewModel.error ?? 'No se pudo agregar el producto.',
+        error: true,
       );
-      await _reload();
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final status = _detail.summary.status;
-    return AlertDialog(
-      title: Text(_detail.summary.supplierName),
-      content: SizedBox(
-        width: 520,
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            Text(
-              'Estado: ${visitStatusLabel(status)} · '
-              '${purchasingDate(_detail.summary.scheduledFor)}',
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            if (_detail.summary.notes != null) Text(_detail.summary.notes!),
-            const Divider(height: 20),
-            for (final item in _detail.items)
-              ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: Text(item.productName),
-                subtitle: Text(
-                  'Ofrecido ${item.offered.toStringAsFixed(0)} · '
-                  'Comprado ${item.purchased.toStringAsFixed(0)} · '
-                  'Pendiente ${item.pending.toStringAsFixed(0)}'
-                  '${item.offeredPrice == null ? '' : ' · ${money(item.offeredPrice!)}'}',
-                ),
-                trailing: Text(
-                  listItemStatusLabel(item.status),
+    return ListenableBuilder(
+      listenable: widget.viewModel,
+      builder: (context, _) {
+        final detail = widget.viewModel.visitDetail;
+        if (detail == null) {
+          return AlertDialog(
+            title: const Text('Visita de proveedor'),
+            content: const Text('No se pudo cargar la visita.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cerrar'),
+              ),
+            ],
+          );
+        }
+
+        final status = detail.summary.status;
+        final canManage = widget.viewModel.canManage;
+        final busy = widget.viewModel.detailBusy;
+        return AlertDialog(
+          title: Text(detail.summary.supplierName),
+          content: SizedBox(
+            width: 520,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                Text(
+                  'Estado: ${visitStatusLabel(status)} · '
+                  '${purchasingDate(detail.summary.scheduledFor)}',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
+                if (detail.summary.notes != null) Text(detail.summary.notes!),
+                const Divider(height: 20),
+                for (final item in detail.items)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(item.productName),
+                    subtitle: Text(
+                      'Ofrecido ${item.offered.toStringAsFixed(0)} · '
+                      'Comprado ${item.purchased.toStringAsFixed(0)} · '
+                      'Pendiente ${item.pending.toStringAsFixed(0)}'
+                      '${item.offeredPrice == null ? '' : ' · ${money(item.offeredPrice!)}'}',
+                    ),
+                    trailing: Text(
+                      listItemStatusLabel(item.status),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cerrar'),
+            ),
+            if (canManage && status != 'cancelled' && status != 'completed')
+              TextButton.icon(
+                onPressed: busy ? null : _addItem,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Agregar producto'),
+              ),
+            if (canManage && status == 'scheduled')
+              FilledButton(
+                onPressed: busy ? null : () => _setStatus('in_progress'),
+                child: const Text('Iniciar visita'),
+              ),
+            if (canManage && status == 'in_progress')
+              FilledButton(
+                onPressed: busy ? null : () => _setStatus('completed'),
+                child: const Text('Completar'),
+              ),
+            if (canManage && status != 'cancelled' && status != 'completed')
+              TextButton(
+                onPressed: busy ? null : () => _setStatus('cancelled'),
+                child: const Text('Cancelar visita'),
               ),
           ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cerrar'),
-        ),
-        if (widget.canManage && status != 'cancelled' && status != 'completed')
-          TextButton.icon(
-            onPressed: _busy ? null : _addItem,
-            icon: const Icon(Icons.add_rounded),
-            label: const Text('Agregar producto'),
-          ),
-        if (widget.canManage && status == 'scheduled')
-          FilledButton(
-            onPressed: _busy ? null : () => _setStatus('in_progress'),
-            child: const Text('Iniciar visita'),
-          ),
-        if (widget.canManage && status == 'in_progress')
-          FilledButton(
-            onPressed: _busy ? null : () => _setStatus('completed'),
-            child: const Text('Completar'),
-          ),
-        if (widget.canManage && status != 'cancelled' && status != 'completed')
-          TextButton(
-            onPressed: _busy ? null : () => _setStatus('cancelled'),
-            child: const Text('Cancelar visita'),
-          ),
-      ],
+        );
+      },
     );
   }
 }

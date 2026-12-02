@@ -1,11 +1,12 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
-import '../demo/demo_data.dart';
 import '../shell/posly_modules.dart';
+import 'viewmodels/module_view_model.dart';
 
 class ModuleScreen extends StatefulWidget {
   const ModuleScreen({
@@ -28,52 +29,44 @@ class ModuleScreen extends StatefulWidget {
 }
 
 class _ModuleScreenState extends State<ModuleScreen> {
-  late ModuleEndpoint _endpoint;
-  late Future<dynamic> _data;
-
-  List<ModuleEndpoint> get _visibleEndpoints =>
-      widget.module.visibleEndpoints(widget.permissions);
+  late final ModuleViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    final endpoints = _visibleEndpoints;
-    _endpoint = endpoints.isEmpty
-        ? widget.module.endpoints.first
-        : endpoints.first;
-    _data = endpoints.isEmpty ? Future.value(const <dynamic>[]) : _load();
+    _vm = ModuleViewModel(
+      module: widget.module,
+      api: widget.api,
+      token: widget.token,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _vm.load();
   }
 
   @override
   void didUpdateWidget(covariant ModuleScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final endpoints = _visibleEndpoints;
-    if (endpoints.isEmpty) return;
-    if (!endpoints.any((endpoint) => endpoint.path == _endpoint.path)) {
-      setState(() {
-        _endpoint = endpoints.first;
-        _data = _load();
-      });
+    if (!setEquals(oldWidget.permissions, widget.permissions)) {
+      _vm.syncPermissions(widget.permissions);
     }
   }
 
-  Future<dynamic> _load() => widget.isDemo
-      ? Future.value(demoRowsFor(_endpoint.path))
-      : widget.api.getJson(_endpoint.path, token: widget.token);
-
-  void _selectEndpoint(ModuleEndpoint endpoint) {
-    setState(() {
-      _endpoint = endpoint;
-      _data = _load();
-    });
-  }
-
-  void _refresh() {
-    setState(() => _data = _load());
+  @override
+  void dispose() {
+    _vm.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     final compact = MediaQuery.sizeOf(context).width < 600;
     return ListView(
       padding: EdgeInsets.fromLTRB(
@@ -83,7 +76,7 @@ class _ModuleScreenState extends State<ModuleScreen> {
         32,
       ),
       children: [
-        if (widget.isDemo) ...[
+        if (_vm.isDemo) ...[
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -122,7 +115,7 @@ class _ModuleScreenState extends State<ModuleScreen> {
         ],
         _ModuleHeader(module: widget.module),
         const SizedBox(height: 22),
-        if (_visibleEndpoints.isEmpty)
+        if (!_vm.hasAccess)
           const _StateCard(
             child: Padding(
               padding: EdgeInsets.all(24),
@@ -135,15 +128,15 @@ class _ModuleScreenState extends State<ModuleScreen> {
         else ...[
           Row(
             children: [
-              if (_visibleEndpoints.length > 1)
+              if (_vm.visibleEndpoints.length > 1)
                 Expanded(
                   child: DropdownButtonFormField<ModuleEndpoint>(
-                    initialValue: _endpoint,
+                    initialValue: _vm.endpoint,
                     decoration: const InputDecoration(
                       labelText: 'Vista',
                       prefixIcon: Icon(Icons.filter_list_rounded),
                     ),
-                    items: _visibleEndpoints
+                    items: _vm.visibleEndpoints
                         .map(
                           (endpoint) => DropdownMenuItem(
                             value: endpoint,
@@ -152,122 +145,102 @@ class _ModuleScreenState extends State<ModuleScreen> {
                         )
                         .toList(),
                     onChanged: (endpoint) {
-                      if (endpoint != null) _selectEndpoint(endpoint);
+                      if (endpoint != null) _vm.selectEndpoint(endpoint);
                     },
                   ),
                 )
               else
                 Expanded(
                   child: Text(
-                    _endpoint.label,
+                    _vm.endpoint.label,
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
               const SizedBox(width: 12),
               IconButton.filledTonal(
                 tooltip: 'Actualizar',
-                onPressed: _refresh,
+                onPressed: _vm.refresh,
                 icon: const Icon(Icons.refresh_rounded),
               ),
             ],
           ),
           const SizedBox(height: 18),
-          FutureBuilder<dynamic>(
-            future: _data,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const _StateCard(
-                  child: Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(36),
-                      child: CircularProgressIndicator(),
-                    ),
-                  ),
-                );
-              }
-              if (snapshot.hasError) {
-                return _StateCard(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          snapshot.error.toString(),
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          'Endpoint consultado: ${_endpoint.path}',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                        const SizedBox(height: 8),
-                        TextButton.icon(
-                          onPressed: _refresh,
-                          icon: const Icon(Icons.refresh_rounded),
-                          label: const Text('Intentar de nuevo'),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }
-              final rows = _extractRows(snapshot.data);
-              if (rows.isEmpty) {
-                return const _StateCard(
-                  child: Padding(
-                    padding: EdgeInsets.all(30),
-                    child: Center(
-                      child: Text('No hay registros para mostrar.'),
-                    ),
-                  ),
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.surface,
-                        borderRadius: BorderRadius.circular(PoslyRadii.pill),
-                        border: Border.all(
-                          color: Theme.of(context).colorScheme.outline,
-                        ),
-                      ),
-                      child: Text(
-                        '${rows.length} ${rows.length == 1 ? 'registro' : 'registros'}',
-                        style: Theme.of(context).textTheme.labelSmall,
+          if (_vm.loading)
+            const _StateCard(
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.all(36),
+                  child: CircularProgressIndicator(),
+                ),
+              ),
+            )
+          else if (_vm.error != null)
+            _StateCard(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _vm.error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
                       ),
                     ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Endpoint consultado: ${_vm.endpoint.path}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: _vm.refresh,
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: const Text('Intentar de nuevo'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else if (_vm.rows.isEmpty)
+            const _StateCard(
+              child: Padding(
+                padding: EdgeInsets.all(30),
+                child: Center(child: Text('No hay registros para mostrar.')),
+              ),
+            )
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surface,
+                      borderRadius: BorderRadius.circular(PoslyRadii.pill),
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
+                    ),
+                    child: Text(
+                      '${_vm.rows.length} '
+                      '${_vm.rows.length == 1 ? 'registro' : 'registros'}',
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
                   ),
-                  const SizedBox(height: 10),
-                  ...rows.map((row) => _RecordCard(row: row)),
-                ],
-              );
-            },
-          ),
+                ),
+                const SizedBox(height: 10),
+                ..._vm.rows.map((row) => _RecordCard(row: row)),
+              ],
+            ),
         ],
       ],
     );
-  }
-
-  List<Map<String, dynamic>> _extractRows(dynamic response) {
-    dynamic data = response;
-    if (data is Map && data.containsKey('data')) data = data['data'];
-    if (data is Map) return [Map<String, dynamic>.from(data)];
-    if (data is! List) return const [];
-    return data.map((item) {
-      if (item is Map) return Map<String, dynamic>.from(item);
-      return <String, dynamic>{'registro': item};
-    }).toList();
   }
 }
 

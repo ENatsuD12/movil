@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../app/posly_theme.dart';
-import '../../core/api/api_client.dart';
 import '../commerce/commerce_models.dart';
 import '../commerce/commerce_repository.dart';
 import 'pos_shared.dart';
+import 'viewmodels/pos_cash_view_model.dart';
 
 class PosCashTab extends StatefulWidget {
   const PosCashTab({
@@ -23,71 +23,40 @@ class PosCashTab extends StatefulWidget {
 }
 
 class PosCashTabState extends State<PosCashTab> {
-  CashSessionState _session = const CashSessionState();
-  List<CashRegister> _registers = const <CashRegister>[];
-  List<CashMovement> _movements = const <CashMovement>[];
-  bool _loading = true;
-  String? _error;
-  String? _registerId;
+  late final PosCashViewModel _vm;
   final _openingController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    reload();
+    _vm = PosCashViewModel(
+      repository: widget.repository,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _vm.reload();
   }
 
   @override
   void dispose() {
     _openingController.dispose();
+    _vm.dispose();
     super.dispose();
   }
 
-  Future<void> reload() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      return;
-    }
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-
-    try {
-      final session = await widget.repository.fetchCashSession();
-      var movements = <CashMovement>[];
-      var registers = <CashRegister>[];
-      if (session.isOpen) {
-        movements = await widget.repository.fetchCashMovements();
-      } else {
-        registers = await widget.repository.fetchCashRegisters();
-      }
-      if (!mounted) return;
-      setState(() {
-        _session = session;
-        _movements = movements;
-        _registers = registers;
-        _registerId ??= registers.isEmpty ? null : registers.first.id;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
-  }
-
-  bool _canWrite(String permission) =>
-      !widget.isDemo && posCan(widget.permissions, permission);
+  Future<void> reload() => _vm.reload();
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) return const Center(child: CircularProgressIndicator());
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -101,7 +70,7 @@ class PosCashTabState extends State<PosCashTab> {
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: reload,
@@ -115,7 +84,7 @@ class PosCashTabState extends State<PosCashTab> {
       );
     }
 
-    if (widget.isDemo) {
+    if (_vm.isDemo) {
       return Center(
         child: Card(
           child: Padding(
@@ -149,7 +118,7 @@ class PosCashTabState extends State<PosCashTab> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        if (!_session.isOpen)
+        if (!_vm.session.isOpen)
           _openSessionCard(context)
         else ...[
           _sessionCard(context),
@@ -159,14 +128,14 @@ class PosCashTabState extends State<PosCashTab> {
             runSpacing: 10,
             children: [
               FilledButton.icon(
-                onPressed: _canWrite('cash.movements')
+                onPressed: _vm.canAddMovement
                     ? () => _showMovementDialog(context)
                     : null,
                 icon: const Icon(Icons.swap_vert_rounded),
                 label: const Text('Registrar movimiento'),
               ),
               OutlinedButton.icon(
-                onPressed: _canWrite('cash.close')
+                onPressed: _vm.canClose
                     ? () => _showCloseDialog(context)
                     : null,
                 icon: const Icon(Icons.lock_clock_outlined),
@@ -186,7 +155,7 @@ class PosCashTabState extends State<PosCashTab> {
                 ?.copyWith(fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 8),
-          if (_movements.isEmpty)
+          if (_vm.movements.isEmpty)
             const Card(
               child: Padding(
                 padding: EdgeInsets.all(20),
@@ -194,7 +163,7 @@ class PosCashTabState extends State<PosCashTab> {
               ),
             )
           else
-            for (final movement in _movements)
+            for (final movement in _vm.movements)
               Card(
                 margin: const EdgeInsets.only(bottom: 6),
                 child: ListTile(
@@ -233,7 +202,7 @@ class PosCashTabState extends State<PosCashTab> {
   }
 
   Widget _openSessionCard(BuildContext context) {
-    final canOpen = _canWrite('cash.open');
+    final canOpen = _vm.canOpen;
 
     return Card(
       child: Padding(
@@ -258,17 +227,17 @@ class PosCashTabState extends State<PosCashTab> {
             const SizedBox(height: 6),
             const Text('Selecciona la caja y captura el fondo inicial.'),
             const SizedBox(height: 16),
-            if (_registers.isEmpty)
+            if (_vm.registers.isEmpty)
               const Text('No hay cajas activas disponibles.')
             else
               DropdownButtonFormField<String>(
-                initialValue: _registerId,
+                initialValue: _vm.registerId,
                 decoration: const InputDecoration(
                   labelText: 'Caja',
                   prefixIcon: Icon(Icons.point_of_sale_outlined),
                 ),
                 items: [
-                  for (final register in _registers)
+                  for (final register in _vm.registers)
                     DropdownMenuItem(
                       value: register.id,
                       child: Text(
@@ -278,7 +247,7 @@ class PosCashTabState extends State<PosCashTab> {
                       ),
                     ),
                 ],
-                onChanged: (value) => setState(() => _registerId = value),
+                onChanged: _vm.setRegister,
               ),
             const SizedBox(height: 12),
             TextField(
@@ -293,28 +262,21 @@ class PosCashTabState extends State<PosCashTab> {
             ),
             const SizedBox(height: 16),
             FilledButton.icon(
-              onPressed: canOpen && _registerId != null
+              onPressed: canOpen && _vm.registerId != null
                   ? () async {
-                      final amount = _openingController.text.trim().replaceAll(
-                        ',',
-                        '.',
+                      final outcome = await _vm.openSession(
+                        _openingController.text,
                       );
-                      if (amount.isEmpty || double.tryParse(amount) == null) {
-                        posSnack(context, 'Captura un fondo inicial válido.');
+                      if (!context.mounted) return;
+                      if (!outcome.isSuccess) {
+                        posSnack(
+                          context,
+                          outcome.message!,
+                          error: outcome.isError,
+                        );
                         return;
                       }
-                      try {
-                        await widget.repository.openCashSession(
-                          cashRegisterId: _registerId!,
-                          openingAmount: amount,
-                        );
-                        _openingController.clear();
-                        await reload();
-                      } on ApiException catch (error) {
-                        if (context.mounted) {
-                          posSnack(context, error.message, error: true);
-                        }
-                      }
+                      _openingController.clear();
                     }
                   : null,
               icon: const Icon(Icons.lock_open_rounded),
@@ -350,7 +312,7 @@ class PosCashTabState extends State<PosCashTab> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Caja abierta · ${_session.registerName ?? 'Caja'}',
+                    'Caja abierta · ${_vm.session.registerName ?? 'Caja'}',
                     style: Theme.of(context).textTheme.titleMedium
                         ?.copyWith(fontWeight: FontWeight.w800),
                   ),
@@ -363,9 +325,9 @@ class PosCashTabState extends State<PosCashTab> {
               spacing: 26,
               runSpacing: 12,
               children: [
-                _metric('Fondo inicial', money(_session.openingAmount)),
-                _metric('Efectivo esperado', money(_session.expectedAmount)),
-                _metric('Abierta', posDate(_session.openedAt)),
+                _metric('Fondo inicial', money(_vm.session.openingAmount)),
+                _metric('Efectivo esperado', money(_vm.session.expectedAmount)),
+                _metric('Abierta', posDate(_vm.session.openedAt)),
               ],
             ),
           ],
@@ -455,24 +417,16 @@ class PosCashTabState extends State<PosCashTab> {
       ),
     );
 
-    if (saved != true) return;
-    final amount = amountController.text.trim().replaceAll(',', '.');
-    final reason = reasonController.text.trim();
-    if (amount.isEmpty ||
-        double.tryParse(amount) == null ||
-        reason.length < 3) {
-      if (context.mounted) posSnack(context, 'Captura monto y motivo válidos.');
-      return;
-    }
-    try {
-      await widget.repository.addCashMovement(
-        type: type,
-        amount: amount,
-        reason: reason,
-      );
-      await reload();
-    } on ApiException catch (error) {
-      if (context.mounted) posSnack(context, error.message, error: true);
+    if (saved != true || !context.mounted) return;
+
+    final outcome = await _vm.addMovement(
+      type: type,
+      amount: amountController.text,
+      reason: reasonController.text,
+    );
+    if (!context.mounted) return;
+    if (!outcome.isSuccess) {
+      posSnack(context, outcome.message!, error: outcome.isError);
     }
   }
 
@@ -490,7 +444,7 @@ class PosCashTabState extends State<PosCashTab> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Efectivo esperado: ${money(_session.expectedAmount)}',
+                'Efectivo esperado: ${money(_vm.session.expectedAmount)}',
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 12),
@@ -527,46 +481,41 @@ class PosCashTabState extends State<PosCashTab> {
       ),
     );
 
-    if (saved != true) return;
-    final counted = countedController.text.trim().replaceAll(',', '.');
-    if (counted.isEmpty || double.tryParse(counted) == null) {
-      if (context.mounted) posSnack(context, 'Captura el efectivo contado.');
+    if (saved != true || !context.mounted) return;
+
+    final outcome = await _vm.closeSession(
+      countedAmount: countedController.text,
+      notes: notesController.text,
+    );
+    if (!context.mounted) return;
+    if (!outcome.isSuccess) {
+      posSnack(context, outcome.message!, error: outcome.isError);
       return;
     }
 
-    try {
-      final result = await widget.repository.closeCashSession(
-        sessionId: _session.sessionId!,
-        countedAmount: counted,
-        notes: notesController.text,
-      );
-      await reload();
-      if (!context.mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Corte de caja'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Esperado: ${money(result.expectedAmount)}'),
-              Text('Contado: ${money(result.countedAmount)}'),
-              Text(
-                'Diferencia: ${posAmount(result.differenceAmount, sign: true)}',
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-            ],
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Entendido'),
+    final result = outcome.value!;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Corte de caja'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Esperado: ${money(result.expectedAmount)}'),
+            Text('Contado: ${money(result.countedAmount)}'),
+            Text(
+              'Diferencia: ${posAmount(result.differenceAmount, sign: true)}',
+              style: const TextStyle(fontWeight: FontWeight.w800),
             ),
           ],
         ),
-      );
-    } on ApiException catch (error) {
-      if (context.mounted) posSnack(context, error.message, error: true);
-    }
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Entendido'),
+          ),
+        ],
+      ),
+    );
   }
 }

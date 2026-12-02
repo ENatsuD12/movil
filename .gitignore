@@ -47,6 +47,10 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
+# Graphify: herramienta local de analisis para el agente (no se versiona)
+/graphify-out/
+/.graphify*
+
 # Release signing
 android/key.properties
 android/keystore/

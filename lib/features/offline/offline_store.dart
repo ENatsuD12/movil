@@ -144,4 +144,17 @@ class OfflineStore {
   static Future<void> clearCache() async {
     await _cacheBox.clear();
   }
+
+  /// Borra todos los datos de negocio guardados localmente (cola de
+  /// operaciones, metadatos y caché) al cerrar sesión.
+  ///
+  /// Las cajas permanecen abiertas para que la app siga funcionando y la
+  /// llave de cifrado en almacenamiento seguro no se elimina.
+  static Future<void> clearAll() async {
+    for (final box in [_queue, _meta, _cache]) {
+      if (box != null && box.isOpen) {
+        await box.clear();
+      }
+    }
+  }
 }

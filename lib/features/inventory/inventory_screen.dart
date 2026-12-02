@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -6,13 +5,10 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
-import '../catalog/catalog_repository.dart';
 import '../commerce/commerce_models.dart';
-import '../pos/pos_demo_data.dart';
 import '../pos/pos_shared.dart';
-import 'inventory_demo_data.dart';
 import 'inventory_models.dart';
-import 'inventory_repository.dart';
+import 'viewmodels/inventory_view_model.dart';
 
 class InventoryScreen extends StatefulWidget {
   const InventoryScreen({
@@ -39,161 +35,45 @@ class InventoryScreen extends StatefulWidget {
 class _InventoryScreenState extends State<InventoryScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
-  late final InventoryRepository _repository;
-  late final CatalogRepository _catalog;
+  late final InventoryViewModel _vm;
   final _balanceSearch = TextEditingController();
   final _movementSearch = TextEditingController();
-  Timer? _balanceDebounce;
-  Timer? _movementDebounce;
-
-  List<InventoryBalance> _balances = const <InventoryBalance>[];
-  List<InventoryMovement> _movements = const <InventoryMovement>[];
-  List<InventoryCountSummary> _counts = const <InventoryCountSummary>[];
-  List<InventoryTransferSummary> _transfers =
-      const <InventoryTransferSummary>[];
-  List<BranchOption> _branches = const <BranchOption>[];
-  bool _loading = true;
-  String? _error;
-  bool _lowOnly = false;
-  bool _outOnly = false;
 
   @override
   void initState() {
     super.initState();
     _tabs = TabController(length: 4, vsync: this);
-    _repository = InventoryRepository(api: widget.api, token: widget.token);
-    _catalog = CatalogRepository(api: widget.api, token: widget.token);
-    _loadAll();
+    _vm = InventoryViewModel(
+      api: widget.api,
+      token: widget.token,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+      currentBranchId: widget.currentBranchId,
+      currentBranchName: widget.currentBranchName,
+    );
+    _vm.loadAll();
   }
 
   @override
   void dispose() {
     _tabs.dispose();
-    _balanceDebounce?.cancel();
-    _movementDebounce?.cancel();
     _balanceSearch.dispose();
     _movementSearch.dispose();
+    _vm.dispose();
     super.dispose();
   }
 
-  Future<void> _loadAll() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _balances = demoInventoryBalances;
-        _movements = demoInventoryMovements;
-        _counts = demoCounts;
-        _transfers = demoTransfers;
-        _branches = const [
-          BranchOption(id: 'demo-centro', name: 'Sucursal Centro'),
-          BranchOption(id: 'demo-norte', name: 'Sucursal Norte'),
-        ];
-        _loading = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final results = await Future.wait([
-        _safeList(_repository.fetchBalances()),
-        _safeList(_repository.fetchMovements()),
-        _safeList(_repository.fetchCounts()),
-        _safeList(_repository.fetchTransfers()),
-        _safeList(_repository.fetchBranches()),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _balances = results[0] as List<InventoryBalance>;
-        _movements = results[1] as List<InventoryMovement>;
-        _counts = results[2] as List<InventoryCountSummary>;
-        _transfers = results[3] as List<InventoryTransferSummary>;
-        _branches = results[4] as List<BranchOption>;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
-  }
-
-  Future<List<T>> _safeList<T>(Future<List<T>> future) async {
-    try {
-      return await future;
-    } catch (_) {
-      return <T>[];
-    }
-  }
-
-  Future<void> _loadBalances() async {
-    if (widget.isDemo) {
-      final term = _balanceSearch.text.trim().toLowerCase();
-      setState(() {
-        _balances = demoInventoryBalances.where((balance) {
-          final searchMatch =
-              term.isEmpty ||
-              balance.name.toLowerCase().contains(term) ||
-              (balance.sku?.toLowerCase().contains(term) ?? false) ||
-              (balance.barcode?.toLowerCase().contains(term) ?? false);
-          final lowMatch = !_lowOnly || balance.isLow;
-          final outMatch = !_outOnly || balance.isOut;
-          return searchMatch && lowMatch && outMatch;
-        }).toList();
-      });
-      return;
-    }
-
-    try {
-      final balances = await _repository.fetchBalances(
-        search: _balanceSearch.text,
-        lowStock: _lowOnly,
-        outOfStock: _outOnly,
-      );
-      if (!mounted) return;
-      setState(() => _balances = balances);
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
-    }
-  }
-
-  Future<void> _loadMovements() async {
-    if (widget.isDemo) {
-      final term = _movementSearch.text.trim().toLowerCase();
-      setState(() {
-        _movements = demoInventoryMovements
-            .where(
-              (movement) =>
-                  term.isEmpty ||
-                  movement.productName.toLowerCase().contains(term),
-            )
-            .toList();
-      });
-      return;
-    }
-    try {
-      final movements = await _repository.fetchMovements(
-        search: _movementSearch.text,
-      );
-      if (!mounted) return;
-      setState(() => _movements = movements);
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
-    }
-  }
-
-  bool _can(String permission) =>
-      !widget.isDemo && posCan(widget.permissions, permission);
-
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) return const Center(child: CircularProgressIndicator());
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -207,10 +87,10 @@ class _InventoryScreenState extends State<InventoryScreen>
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: _loadAll,
+                  onPressed: _vm.loadAll,
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar'),
                 ),
@@ -223,7 +103,7 @@ class _InventoryScreenState extends State<InventoryScreen>
 
     return Column(
       children: [
-        if (widget.isDemo)
+        if (_vm.isDemo)
           Container(
             width: double.infinity,
             margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -280,13 +160,7 @@ class _InventoryScreenState extends State<InventoryScreen>
               Expanded(
                 child: TextField(
                   controller: _balanceSearch,
-                  onChanged: (_) {
-                    _balanceDebounce?.cancel();
-                    _balanceDebounce = Timer(
-                      const Duration(milliseconds: 350),
-                      _loadBalances,
-                    );
-                  },
+                  onChanged: _vm.onBalanceSearchChanged,
                   decoration: const InputDecoration(
                     labelText: 'Buscar existencia',
                     prefixIcon: Icon(Icons.search_rounded),
@@ -296,39 +170,33 @@ class _InventoryScreenState extends State<InventoryScreen>
               const SizedBox(width: 8),
               FilterChip(
                 label: const Text('Bajos'),
-                selected: _lowOnly,
-                onSelected: (value) {
-                  setState(() => _lowOnly = value);
-                  _loadBalances();
-                },
+                selected: _vm.lowOnly,
+                onSelected: _vm.setLowOnly,
               ),
               const SizedBox(width: 4),
               FilterChip(
                 label: const Text('Agotados'),
-                selected: _outOnly,
-                onSelected: (value) {
-                  setState(() => _outOnly = value);
-                  _loadBalances();
-                },
+                selected: _vm.outOnly,
+                onSelected: _vm.setOutOnly,
               ),
               const SizedBox(width: 4),
               IconButton.filledTonal(
                 tooltip: 'Actualizar',
-                onPressed: _loadBalances,
+                onPressed: _vm.loadBalances,
                 icon: const Icon(Icons.refresh_rounded),
               ),
             ],
           ),
         ),
         Expanded(
-          child: _balances.isEmpty
+          child: _vm.balances.isEmpty
               ? const Center(child: Text('No hay existencias para mostrar.'))
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: _balances.length,
+                  itemCount: _vm.balances.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
-                    final balance = _balances[index];
+                    final balance = _vm.balances[index];
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
@@ -394,12 +262,12 @@ class _InventoryScreenState extends State<InventoryScreen>
                                 }
                               },
                               itemBuilder: (context) => [
-                                if (_can('inventory.adjust'))
+                                if (_vm.canAdjust)
                                   const PopupMenuItem(
                                     value: 'adjust',
                                     child: Text('Ajustar existencia'),
                                   ),
-                                if (_can('inventory.waste'))
+                                if (_vm.canWaste)
                                   const PopupMenuItem(
                                     value: 'waste',
                                     child: Text('Registrar merma'),
@@ -427,13 +295,7 @@ class _InventoryScreenState extends State<InventoryScreen>
               Expanded(
                 child: TextField(
                   controller: _movementSearch,
-                  onChanged: (_) {
-                    _movementDebounce?.cancel();
-                    _movementDebounce = Timer(
-                      const Duration(milliseconds: 350),
-                      _loadMovements,
-                    );
-                  },
+                  onChanged: _vm.onMovementSearchChanged,
                   decoration: const InputDecoration(
                     labelText: 'Buscar movimiento',
                     prefixIcon: Icon(Icons.search_rounded),
@@ -443,21 +305,21 @@ class _InventoryScreenState extends State<InventoryScreen>
               const SizedBox(width: 8),
               IconButton.filledTonal(
                 tooltip: 'Actualizar',
-                onPressed: _loadMovements,
+                onPressed: _vm.loadMovements,
                 icon: const Icon(Icons.refresh_rounded),
               ),
             ],
           ),
         ),
         Expanded(
-          child: _movements.isEmpty
+          child: _vm.movements.isEmpty
               ? const Center(child: Text('No hay movimientos para mostrar.'))
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: _movements.length,
+                  itemCount: _vm.movements.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
-                    final movement = _movements[index];
+                    final movement = _vm.movements[index];
                     final positive = movement.delta >= 0;
                     return Card(
                       child: ListTile(
@@ -524,7 +386,7 @@ class _InventoryScreenState extends State<InventoryScreen>
                 ),
               ),
               FilledButton.icon(
-                onPressed: _can('inventory.count') ? _createCount : null,
+                onPressed: _vm.canCount ? _createCount : null,
                 icon: const Icon(Icons.add_rounded),
                 label: const Text('Nuevo conteo'),
               ),
@@ -532,14 +394,14 @@ class _InventoryScreenState extends State<InventoryScreen>
           ),
         ),
         Expanded(
-          child: _counts.isEmpty
+          child: _vm.counts.isEmpty
               ? const Center(child: Text('No hay conteos registrados.'))
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: _counts.length,
+                  itemCount: _vm.counts.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
-                    final count = _counts[index];
+                    final count = _vm.counts[index];
                     return Card(
                       child: ListTile(
                         leading: const Icon(
@@ -580,7 +442,7 @@ class _InventoryScreenState extends State<InventoryScreen>
                 ),
               ),
               FilledButton.icon(
-                onPressed: _can('inventory.transfer') ? _createTransfer : null,
+                onPressed: _vm.canTransfer ? _createTransfer : null,
                 icon: const Icon(Icons.add_rounded),
                 label: const Text('Nueva'),
               ),
@@ -588,14 +450,14 @@ class _InventoryScreenState extends State<InventoryScreen>
           ),
         ),
         Expanded(
-          child: _transfers.isEmpty
+          child: _vm.transfers.isEmpty
               ? const Center(child: Text('No hay transferencias registradas.'))
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: _transfers.length,
+                  itemCount: _vm.transfers.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
-                    final transfer = _transfers[index];
+                    final transfer = _vm.transfers[index];
                     return Card(
                       child: ListTile(
                         leading: const Icon(
@@ -643,10 +505,11 @@ class _InventoryScreenState extends State<InventoryScreen>
   };
 
   Future<ProductOption?> _pickProduct() {
+    // Reinicia el estado del selector compartido antes de abrir el diálogo.
+    _vm.searchProducts();
     return showDialog<ProductOption>(
       context: context,
-      builder: (context) =>
-          _ProductPickerDialog(repository: _catalog, isDemo: widget.isDemo),
+      builder: (context) => _ProductPickerDialog(viewModel: _vm),
     );
   }
 
@@ -656,19 +519,22 @@ class _InventoryScreenState extends State<InventoryScreen>
       builder: (context) => _AdjustDialog(balance: balance),
     );
     if (draft == null) return;
-    try {
-      await _repository.adjust(
-        productId: balance.productId,
-        direction: draft.direction,
-        quantity: draft.quantity,
-        reason: draft.reason,
-        unitCost: draft.unitCost,
+    final saved = await _vm.adjust(
+      productId: balance.productId,
+      direction: draft.direction,
+      quantity: draft.quantity,
+      reason: draft.reason,
+      unitCost: draft.unitCost,
+    );
+    if (!mounted) return;
+    if (saved) {
+      posSnack(context, 'Existencia ajustada.');
+    } else {
+      posSnack(
+        context,
+        _vm.actionError ?? 'No se pudo ajustar la existencia.',
+        error: true,
       );
-      await _loadBalances();
-      await _loadMovements();
-      if (mounted) posSnack(context, 'Existencia ajustada.');
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
     }
   }
 
@@ -679,39 +545,28 @@ class _InventoryScreenState extends State<InventoryScreen>
     );
     if (draft == null) return;
 
-    String? photoPath;
-    if (draft.photoBytes != null && draft.photoName != null) {
-      try {
-        photoPath = await _repository.uploadWastePhoto(
-          bytes: draft.photoBytes!,
-          filename: draft.photoName!,
-        );
-      } on ApiException catch (error) {
-        if (mounted) posSnack(context, error.message, error: true);
-        return;
-      }
-    }
-
-    try {
-      await _repository.waste(
-        productId: balance.productId,
-        quantity: draft.quantity,
-        reasonCode: draft.reasonCode,
-        description: draft.description,
-        photoPath: photoPath,
+    final saved = await _vm.waste(
+      productId: balance.productId,
+      quantity: draft.quantity,
+      reasonCode: draft.reasonCode,
+      description: draft.description,
+      photoBytes: draft.photoBytes,
+      photoName: draft.photoName,
+    );
+    if (!mounted) return;
+    if (saved) {
+      posSnack(
+        context,
+        draft.photoBytes == null
+            ? 'Merma registrada.'
+            : 'Merma registrada con foto.',
       );
-      await _loadBalances();
-      await _loadMovements();
-      if (mounted) {
-        posSnack(
-          context,
-          photoPath == null
-              ? 'Merma registrada.'
-              : 'Merma registrada con foto.',
-        );
-      }
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
+    } else {
+      posSnack(
+        context,
+        _vm.actionError ?? 'No se pudo registrar la merma.',
+        error: true,
+      );
     }
   }
 
@@ -725,17 +580,21 @@ class _InventoryScreenState extends State<InventoryScreen>
       ),
     );
     if (draft == null) return;
-    try {
-      await _repository.createCount(items: draft.items, notes: draft.notes);
-      await _loadAll();
-      if (mounted) posSnack(context, 'Conteo creado en borrador.');
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
+    final saved = await _vm.createCount(items: draft.items, notes: draft.notes);
+    if (!mounted) return;
+    if (saved) {
+      posSnack(context, 'Conteo creado en borrador.');
+    } else {
+      posSnack(
+        context,
+        _vm.actionError ?? 'No se pudo crear el conteo.',
+        error: true,
+      );
     }
   }
 
   Future<void> _openCount(InventoryCountSummary count) async {
-    if (widget.isDemo) {
+    if (_vm.isDemo) {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
@@ -752,27 +611,29 @@ class _InventoryScreenState extends State<InventoryScreen>
       return;
     }
 
-    try {
-      final detail = await _repository.fetchCount(count.id);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => _CountDetailDialog(
-          repository: _repository,
-          detail: detail,
-          canManage: _can('inventory.count'),
-          onChanged: _loadAll,
-        ),
+    final detail = await _vm.fetchCountDetail(count.id);
+    if (!mounted) return;
+    if (detail == null) {
+      posSnack(
+        context,
+        _vm.actionError ?? 'No se pudo cargar el conteo.',
+        error: true,
       );
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
+      return;
     }
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _CountDetailDialog(
+        viewModel: _vm,
+        detail: detail,
+        canManage: _vm.canCount,
+        onChanged: _vm.loadAll,
+      ),
+    );
   }
 
   Future<void> _createTransfer() async {
-    final destinations = _branches
-        .where((branch) => branch.id != widget.currentBranchId)
-        .toList();
+    final destinations = _vm.transferDestinations;
     if (destinations.isEmpty) {
       posSnack(context, 'No hay otra sucursal disponible para transferir.');
       return;
@@ -784,21 +645,25 @@ class _InventoryScreenState extends State<InventoryScreen>
           _TransferDialog(branches: destinations, onPickProduct: _pickProduct),
     );
     if (draft == null) return;
-    try {
-      await _repository.createTransfer(
-        toBranchId: draft.toBranchId,
-        items: draft.items,
-        notes: draft.notes,
+    final saved = await _vm.createTransfer(
+      toBranchId: draft.toBranchId,
+      items: draft.items,
+      notes: draft.notes,
+    );
+    if (!mounted) return;
+    if (saved) {
+      posSnack(context, 'Transferencia creada en borrador.');
+    } else {
+      posSnack(
+        context,
+        _vm.actionError ?? 'No se pudo crear la transferencia.',
+        error: true,
       );
-      await _loadAll();
-      if (mounted) posSnack(context, 'Transferencia creada en borrador.');
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
     }
   }
 
   Future<void> _openTransfer(InventoryTransferSummary transfer) async {
-    if (widget.isDemo) {
+    if (_vm.isDemo) {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
@@ -815,29 +680,31 @@ class _InventoryScreenState extends State<InventoryScreen>
       return;
     }
 
-    try {
-      final detail = await _repository.fetchTransfer(transfer.id);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => _TransferDetailDialog(
-          repository: _repository,
-          detail: detail,
-          canManage: _can('inventory.transfer'),
-          onChanged: _loadAll,
-        ),
+    final detail = await _vm.fetchTransferDetail(transfer.id);
+    if (!mounted) return;
+    if (detail == null) {
+      posSnack(
+        context,
+        _vm.actionError ?? 'No se pudo cargar la transferencia.',
+        error: true,
       );
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
+      return;
     }
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _TransferDetailDialog(
+        viewModel: _vm,
+        detail: detail,
+        canManage: _vm.canTransfer,
+      ),
+    );
   }
 }
 
 class _ProductPickerDialog extends StatefulWidget {
-  const _ProductPickerDialog({required this.repository, required this.isDemo});
+  const _ProductPickerDialog({required this.viewModel});
 
-  final CatalogRepository repository;
-  final bool isDemo;
+  final InventoryViewModel viewModel;
 
   @override
   State<_ProductPickerDialog> createState() => _ProductPickerDialogState();
@@ -845,110 +712,63 @@ class _ProductPickerDialog extends StatefulWidget {
 
 class _ProductPickerDialogState extends State<_ProductPickerDialog> {
   final _search = TextEditingController();
-  Timer? _debounce;
-  List<ProductOption> _products = const <ProductOption>[];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
 
   @override
   void dispose() {
-    _debounce?.cancel();
     _search.dispose();
     super.dispose();
   }
 
-  Future<void> _load([String search = '']) async {
-    if (widget.isDemo) {
-      final term = search.trim().toLowerCase();
-      setState(() {
-        _products = demoPosProducts
-            .where(
-              (product) =>
-                  term.isEmpty ||
-                  product.name.toLowerCase().contains(term) ||
-                  (product.sku?.toLowerCase().contains(term) ?? false),
-            )
-            .toList();
-        _loading = false;
-      });
-      return;
-    }
-
-    setState(() => _loading = true);
-    try {
-      final products = await widget.repository.searchProducts(search);
-      if (!mounted) return;
-      setState(() {
-        _products = products;
-        _loading = false;
-      });
-    } on ApiException {
-      if (!mounted) return;
-      setState(() {
-        _products = const <ProductOption>[];
-        _loading = false;
-      });
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Seleccionar producto'),
-      content: SizedBox(
-        width: 480,
-        height: 420,
-        child: Column(
-          children: [
-            TextField(
-              controller: _search,
-              onChanged: (_) {
-                _debounce?.cancel();
-                _debounce = Timer(
-                  const Duration(milliseconds: 300),
-                  () => _load(_search.text),
-                );
-              },
-              decoration: const InputDecoration(
-                labelText: 'Buscar',
-                prefixIcon: Icon(Icons.search_rounded),
+    return ListenableBuilder(
+      listenable: widget.viewModel,
+      builder: (context, _) => AlertDialog(
+        title: const Text('Seleccionar producto'),
+        content: SizedBox(
+          width: 480,
+          height: 420,
+          child: Column(
+            children: [
+              TextField(
+                controller: _search,
+                onChanged: widget.viewModel.onProductSearchChanged,
+                decoration: const InputDecoration(
+                  labelText: 'Buscar',
+                  prefixIcon: Icon(Icons.search_rounded),
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : ListView.builder(
-                      itemCount: _products.length,
-                      itemBuilder: (context, index) {
-                        final product = _products[index];
-                        return ListTile(
-                          title: Text(product.name),
-                          subtitle: Text(
-                            [
-                              if (product.sku != null) product.sku!,
-                              money(product.price),
-                            ].join(' · '),
-                          ),
-                          onTap: () => Navigator.pop(context, product),
-                        );
-                      },
-                    ),
-            ),
-          ],
+              const SizedBox(height: 8),
+              Expanded(
+                child: widget.viewModel.productsLoading
+                    ? const Center(child: CircularProgressIndicator())
+                    : ListView.builder(
+                        itemCount: widget.viewModel.products.length,
+                        itemBuilder: (context, index) {
+                          final product = widget.viewModel.products[index];
+                          return ListTile(
+                            title: Text(product.name),
+                            subtitle: Text(
+                              [
+                                if (product.sku != null) product.sku!,
+                                money(product.price),
+                              ].join(' · '),
+                            ),
+                            onTap: () => Navigator.pop(context, product),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancelar'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
-        ),
-      ],
     );
   }
 }
@@ -1385,13 +1205,13 @@ class _DocumentDialogState extends State<_DocumentDialog> {
 
 class _CountDetailDialog extends StatefulWidget {
   const _CountDetailDialog({
-    required this.repository,
+    required this.viewModel,
     required this.detail,
     required this.canManage,
     required this.onChanged,
   });
 
-  final InventoryRepository repository;
+  final InventoryViewModel viewModel;
   final InventoryCountDetail detail;
   final bool canManage;
   final VoidCallback onChanged;
@@ -1405,8 +1225,18 @@ class _CountDetailDialogState extends State<_CountDetailDialog> {
   bool _busy = false;
 
   Future<void> _reload() async {
-    final detail = await widget.repository.fetchCount(_detail.summary.id);
+    final detail = await widget.viewModel.fetchCountDetail(
+      _detail.summary.id,
+    );
     if (!mounted) return;
+    if (detail == null) {
+      posSnack(
+        context,
+        widget.viewModel.actionError ?? 'No se pudo cargar el conteo.',
+        error: true,
+      );
+      return;
+    }
     setState(() => _detail = detail);
     widget.onChanged();
   }
@@ -1471,19 +1301,23 @@ class _CountDetailDialogState extends State<_CountDetailDialog> {
     }
 
     setState(() => _busy = true);
-    try {
-      await widget.repository.updateCountLine(
-        countId: _detail.summary.id,
-        lineId: line.id,
-        countedQuantity: counted,
-        reason: reasonText,
-      );
+    final saved = await widget.viewModel.updateCountLine(
+      countId: _detail.summary.id,
+      lineId: line.id,
+      countedQuantity: counted,
+      reason: reasonText,
+    );
+    if (!mounted) return;
+    if (saved) {
       await _reload();
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
+    } else {
+      posSnack(
+        context,
+        widget.viewModel.actionError ?? 'No se pudo corregir la línea.',
+        error: true,
+      );
     }
+    if (mounted) setState(() => _busy = false);
   }
 
   @override
@@ -1546,15 +1380,19 @@ class _CountDetailDialogState extends State<_CountDetailDialog> {
             onPressed: _busy
                 ? null
                 : () async {
-                    try {
-                      await widget.repository.cancelCount(_detail.summary.id);
-                      if (!context.mounted) return;
+                    final saved = await widget.viewModel.cancelCount(
+                      _detail.summary.id,
+                    );
+                    if (!context.mounted) return;
+                    if (saved) {
                       Navigator.pop(context);
-                      widget.onChanged();
-                    } on ApiException catch (error) {
-                      if (context.mounted) {
-                        posSnack(context, error.message, error: true);
-                      }
+                    } else {
+                      posSnack(
+                        context,
+                        widget.viewModel.actionError ??
+                            'No se pudo cancelar el conteo.',
+                        error: true,
+                      );
                     }
                   },
             child: const Text('Cancelar conteo'),
@@ -1564,15 +1402,19 @@ class _CountDetailDialogState extends State<_CountDetailDialog> {
             onPressed: _busy
                 ? null
                 : () async {
-                    try {
-                      await widget.repository.approveCount(_detail.summary.id);
-                      if (!context.mounted) return;
+                    final saved = await widget.viewModel.approveCount(
+                      _detail.summary.id,
+                    );
+                    if (!context.mounted) return;
+                    if (saved) {
                       Navigator.pop(context);
-                      widget.onChanged();
-                    } on ApiException catch (error) {
-                      if (context.mounted) {
-                        posSnack(context, error.message, error: true);
-                      }
+                    } else {
+                      posSnack(
+                        context,
+                        widget.viewModel.actionError ??
+                            'No se pudo aprobar el conteo.',
+                        error: true,
+                      );
                     }
                   },
             child: const Text('Aprobar'),
@@ -1746,16 +1588,33 @@ class _TransferDialogState extends State<_TransferDialog> {
 
 class _TransferDetailDialog extends StatelessWidget {
   const _TransferDetailDialog({
-    required this.repository,
+    required this.viewModel,
     required this.detail,
     required this.canManage,
-    required this.onChanged,
   });
 
-  final InventoryRepository repository;
+  final InventoryViewModel viewModel;
   final InventoryTransferDetail detail;
   final bool canManage;
-  final VoidCallback onChanged;
+
+  Future<void> _submit(BuildContext context, {required bool receive}) async {
+    final saved = receive
+        ? await viewModel.receiveTransfer(detail.summary.id)
+        : await viewModel.sendTransfer(detail.summary.id);
+    if (!context.mounted) return;
+    if (saved) {
+      Navigator.pop(context);
+    } else {
+      posSnack(
+        context,
+        viewModel.actionError ??
+            (receive
+                ? 'No se pudo recibir la transferencia.'
+                : 'No se pudo enviar la transferencia.'),
+        error: true,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1795,34 +1654,12 @@ class _TransferDetailDialog extends StatelessWidget {
         ),
         if (canManage && status == 'draft')
           FilledButton(
-            onPressed: () async {
-              try {
-                await repository.sendTransfer(detail.summary.id);
-                if (!context.mounted) return;
-                Navigator.pop(context);
-                onChanged();
-              } on ApiException catch (error) {
-                if (context.mounted) {
-                  posSnack(context, error.message, error: true);
-                }
-              }
-            },
+            onPressed: () => _submit(context, receive: false),
             child: const Text('Enviar'),
           ),
         if (canManage && status == 'sent')
           FilledButton(
-            onPressed: () async {
-              try {
-                await repository.receiveTransfer(detail.summary.id);
-                if (!context.mounted) return;
-                Navigator.pop(context);
-                onChanged();
-              } on ApiException catch (error) {
-                if (context.mounted) {
-                  posSnack(context, error.message, error: true);
-                }
-              }
-            },
+            onPressed: () => _submit(context, receive: true),
             child: const Text('Recibir'),
           ),
       ],

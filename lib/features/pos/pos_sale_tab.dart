@@ -1,15 +1,11 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../app/posly_theme.dart';
-import '../../core/api/api_client.dart';
 import '../commerce/commerce_models.dart';
 import '../commerce/commerce_repository.dart';
 import '../offline/offline_sync_service.dart';
-import 'pos_demo_data.dart';
 import 'pos_shared.dart';
+import 'viewmodels/pos_sale_view_model.dart';
 
 class PosSaleTab extends StatefulWidget {
   const PosSaleTab({
@@ -34,368 +30,82 @@ class PosSaleTab extends StatefulWidget {
 class _PosSaleTabState extends State<PosSaleTab> {
   final _searchController = TextEditingController();
   final _receivedController = TextEditingController();
-  Timer? _debounce;
-
-  List<ProductOption> _products = const <ProductOption>[];
-  Map<String, double> _stock = const <String, double>{};
-  List<PaymentMethodOption> _methods = const <PaymentMethodOption>[];
-  List<CustomerSummary> _customers = const <CustomerSummary>[];
-  final List<SaleCartLine> _cart = <SaleCartLine>[];
-  String? _paymentMethodId;
-  String? _customerId;
-  bool _loading = true;
-  bool _submitting = false;
-  String? _error;
-  String _idempotencyKey = const Uuid().v4();
-
-  double get _subtotal =>
-      _cart.fold<double>(0, (sum, line) => sum + line.subtotal);
-
-  double get _estimatedTotal =>
-      _cart.fold<double>(0, (sum, line) => sum + line.total);
-
-  double get _estimatedTax => _estimatedTotal - _subtotal;
+  late final PosSaleViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _vm = PosSaleViewModel(
+      repository: widget.repository,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+      offline: widget.offline,
+    );
+    _vm.addListener(_onViewModelChanged);
+    _vm.load();
   }
 
   @override
   void dispose() {
-    _debounce?.cancel();
+    _vm.removeListener(_onViewModelChanged);
     _searchController.dispose();
     _receivedController.dispose();
+    _vm.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
+  void _onViewModelChanged() {
+    final message = _vm.takePendingMessage();
+    if (message == null || !mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) posSnack(context, message, error: true);
     });
-
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _products = demoPosProducts;
-        _methods = demoPosPaymentMethods;
-        _customers = demoPosCustomers;
-        _paymentMethodId = demoPosPaymentMethods.first.id;
-        _loading = false;
-      });
-      return;
-    }
-
-    try {
-      final products = await widget.repository.searchProducts('');
-      var stock = <String, double>{};
-      try {
-        stock = await widget.repository.fetchStock();
-      } on ApiException {
-        stock = <String, double>{};
-      }
-
-      var methods = <PaymentMethodOption>[];
-      try {
-        methods = await widget.repository.fetchPaymentMethods();
-      } on ApiException {
-        methods = <PaymentMethodOption>[];
-      }
-
-      var customers = <CustomerSummary>[];
-      try {
-        customers = await widget.repository.searchCustomers('');
-      } on ApiException {
-        customers = <CustomerSummary>[];
-      }
-
-      if (!mounted) return;
-      setState(() {
-        _stock = stock;
-        _products = [
-          for (final product in products)
-            product.copyWith(stock: stock[product.id]),
-        ];
-        _methods = methods;
-        _customers = customers;
-        _paymentMethodId = methods.isEmpty ? null : methods.first.id;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
   }
 
   void _onSearchChanged(String value) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () {
-      _search(value);
-    });
-  }
-
-  Future<void> _search(String value) async {
-    if (widget.isDemo) {
-      final term = value.trim().toLowerCase();
-      setState(() {
-        _products = demoPosProducts.where((product) {
-          return product.name.toLowerCase().contains(term) ||
-              (product.sku?.toLowerCase().contains(term) ?? false) ||
-              (product.barcode?.toLowerCase().contains(term) ?? false);
-        }).toList();
-      });
-      return;
-    }
-
-    try {
-      final products = await widget.repository.searchProducts(value);
-      if (!mounted) return;
-      setState(() {
-        _products = [
-          for (final product in products)
-            product.copyWith(stock: _stock[product.id]),
-        ];
-      });
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
-    }
+    _vm.onSearchChanged(value);
   }
 
   void _addProduct(ProductOption product) {
-    final index = _cart.indexWhere((line) => line.product.id == product.id);
-    final current = index < 0 ? 0.0 : _cart[index].quantity;
-    final stock = product.stock;
-    if (stock != null && current + 1 > stock) {
-      posSnack(
-        context,
-        'No hay existencia suficiente de ${product.name}.',
-        error: true,
-      );
-      return;
-    }
-
-    setState(() {
-      if (index < 0) {
-        _cart.add(SaleCartLine(product: product));
-      } else {
-        _cart[index].quantity += 1;
-      }
-    });
+    final error = _vm.addProduct(product);
+    if (error != null) posSnack(context, error, error: true);
   }
 
   void _changeQuantity(SaleCartLine line, double delta) {
-    final next = line.quantity + delta;
-    if (next <= 0) {
-      setState(() => _cart.remove(line));
-      return;
-    }
-    final stock = line.product.stock;
-    if (stock != null && next > stock) {
-      posSnack(
-        context,
-        'Solo hay ${stock.toStringAsFixed(0)} disponibles de '
-        '${line.product.name}.',
-        error: true,
-      );
-      return;
-    }
-    setState(() => line.quantity = next);
-  }
-
-  void _removeLine(SaleCartLine line) {
-    setState(() => _cart.remove(line));
+    final error = _vm.changeQuantity(line, delta);
+    if (error != null) posSnack(context, error, error: true);
   }
 
   Future<void> _submit() async {
-    if (_cart.isEmpty) {
-      posSnack(context, 'Agrega al menos un producto.');
-      return;
-    }
-    if (_paymentMethodId == null) {
-      posSnack(context, 'No hay métodos de pago disponibles.', error: true);
-      return;
-    }
-    if (!widget.isDemo && !posCan(widget.permissions, 'sales.create')) {
-      posSnack(context, 'No tienes permiso para cobrar ventas.', error: true);
+    final outcome = await _vm.checkout(receivedText: _receivedController.text);
+    if (!mounted) return;
+    if (!outcome.isSuccess) {
+      posSnack(context, outcome.message!, error: outcome.isError);
       return;
     }
 
-    final receivedText = _receivedController.text.trim().replaceAll(',', '.');
-    var received = receivedText.isEmpty ? null : double.tryParse(receivedText);
-    if (received != null && received < 0) {
-      posSnack(context, 'El efectivo recibido no puede ser negativo.');
-      return;
-    }
-    if (received != null && (received - _estimatedTotal).abs() < 0.01) {
-      received = null;
-    }
-
-    final isCredit = received != null && received < _estimatedTotal;
-    if (isCredit && _customerId == null) {
-      posSnack(
-        context,
-        'Selecciona un cliente para dejar el saldo como fiado.',
-        error: true,
-      );
-      return;
-    }
-
-    final isOffline = widget.offline != null && !widget.offline!.online.value;
-
-    if (!widget.isDemo && !isOffline) {
-      try {
-        final session = await widget.repository.fetchCashSession();
-        if (!mounted) return;
-        if (!session.isOpen) {
-          posSnack(
-            context,
-            'Abre tu caja en la pestaña Caja antes de cobrar.',
-            error: true,
-          );
-          return;
-        }
-      } on ApiException catch (error) {
-        if (mounted) posSnack(context, error.message, error: true);
-        return;
-      }
-    }
-
-    if (isOffline) {
-      await _queueOfflineSale(received, isCredit);
-      return;
-    }
-
-    setState(() => _submitting = true);
-    try {
-      final result = widget.isDemo
-          ? SaleResult(
-              saleId: 'demo',
-              saleNumber: 'V-DEMO',
-              total: _estimatedTotal,
-              paidAmount: received ?? _estimatedTotal,
-              creditAmount: isCredit ? _estimatedTotal - received : 0,
-              receivedAmount: received ?? _estimatedTotal,
-              changeAmount: received != null && received > _estimatedTotal
-                  ? received - _estimatedTotal
-                  : 0,
-              paymentMethodName: _methodName(),
-              warnings: isCredit
-                  ? const ['Venta de demostración con saldo fiado.']
-                  : const [],
-            )
-          : await widget.repository.createSale(
-              lines: List<SaleCartLine>.of(_cart),
-              paymentMethodId: _paymentMethodId!,
-              receivedAmount: received,
-              customerId: _customerId,
-              idempotencyKey: _idempotencyKey,
-            );
-
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => _SaleResultDialog(result: result),
-      );
-      if (!mounted) return;
-      setState(() {
-        _cart.clear();
-        _receivedController.clear();
-        _customerId = null;
-        _idempotencyKey = const Uuid().v4();
-      });
-      widget.onSaleCompleted?.call();
-    } on ApiException catch (error) {
-      final networkFailure =
-          error.message.contains('conectar') ||
-          error.message.contains('tardó demasiado');
-      if (widget.offline != null && networkFailure) {
-        await _queueOfflineSale(received, isCredit);
-        return;
-      }
-      if (mounted) posSnack(context, error.message, error: true);
-    } finally {
-      if (mounted) setState(() => _submitting = false);
-    }
-  }
-
-  Future<bool> _queueOfflineSale(double? received, bool isCredit) async {
-    final offline = widget.offline;
-    if (offline == null) return false;
-
-    final operation = await offline.queueSale(
-      items: [
-        for (final line in _cart)
-          {'product_id': line.product.id, 'quantity': line.quantity.toString()},
-      ],
-      paymentMethodId: _paymentMethodId!,
-      receivedAmount: received,
-      customerId: _customerId,
-    );
-
-    if (operation == null) {
-      if (mounted) {
-        posSnack(
-          context,
-          'No se pudo guardar la venta offline. Registra el dispositivo y '
-          'una asignación de stock cuando tengas conexión.',
-          error: true,
-        );
-      }
-      return false;
-    }
-
-    final result = SaleResult(
-      saleId: operation.id,
-      saleNumber: 'OFF-${operation.id.substring(0, 8).toUpperCase()}',
-      total: _estimatedTotal,
-      paidAmount: received ?? _estimatedTotal,
-      creditAmount: isCredit
-          ? _estimatedTotal - (received ?? _estimatedTotal)
-          : 0,
-      receivedAmount: received ?? _estimatedTotal,
-      changeAmount: received != null && received > _estimatedTotal
-          ? received - _estimatedTotal
-          : 0,
-      paymentMethodName: _methodName(),
-      warnings: const [
-        'Venta guardada sin conexión. Se sincronizará al reconectar.',
-      ],
-    );
-
-    if (!mounted) return false;
+    _receivedController.clear();
     await showDialog<void>(
       context: context,
-      builder: (context) => _SaleResultDialog(result: result),
+      builder: (context) => _SaleResultDialog(result: outcome.value!),
     );
-    if (!mounted) return false;
-    setState(() {
-      _cart.clear();
-      _receivedController.clear();
-      _customerId = null;
-      _idempotencyKey = const Uuid().v4();
-    });
+    if (!mounted) return;
     widget.onSaleCompleted?.call();
-    return true;
-  }
-
-  String? _methodName() {
-    for (final method in _methods) {
-      if (method.id == _paymentMethodId) return method.name;
-    }
-    return null;
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_error != null) {
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -409,10 +119,10 @@ class _PosSaleTabState extends State<PosSaleTab> {
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: _load,
+                  onPressed: () => _vm.load(),
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar'),
                 ),
@@ -476,20 +186,20 @@ class _PosSaleTabState extends State<PosSaleTab> {
             const SizedBox(width: 8),
             IconButton.filledTonal(
               tooltip: 'Actualizar catálogo',
-              onPressed: _load,
+              onPressed: () => _vm.load(),
               icon: const Icon(Icons.refresh_rounded),
             ),
           ],
         ),
         const SizedBox(height: 10),
         Expanded(
-          child: _products.isEmpty
+          child: _vm.products.isEmpty
               ? const Center(child: Text('No hay productos para mostrar.'))
               : ListView.separated(
-                  itemCount: _products.length,
+                  itemCount: _vm.products.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
-                    final product = _products[index];
+                    final product = _vm.products[index];
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
@@ -543,7 +253,7 @@ class _PosSaleTabState extends State<PosSaleTab> {
   }
 
   Widget _cartPanel(BuildContext context) {
-    final canSell = widget.isDemo || posCan(widget.permissions, 'sales.create');
+    final canSell = _vm.canSell;
 
     return Card(
       child: ListView(
@@ -558,28 +268,28 @@ class _PosSaleTabState extends State<PosSaleTab> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Carrito (${_cart.length})',
+                  'Carrito (${_vm.cart.length})',
                   style: Theme.of(context).textTheme.titleMedium
                       ?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
-              if (_cart.isNotEmpty)
+              if (_vm.cart.isNotEmpty)
                 TextButton(
-                  onPressed: () => setState(_cart.clear),
+                  onPressed: _vm.clearCart,
                   child: const Text('Limpiar'),
                 ),
             ],
           ),
-          if (_cart.isEmpty)
+          if (_vm.cart.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
               child: Text('Agrega productos para comenzar la venta.'),
             ),
-          for (final line in _cart) _cartLine(context, line),
+          for (final line in _vm.cart) _cartLine(context, line),
           const Divider(height: 24),
-          _amountRow('Subtotal', _subtotal),
-          _amountRow('Impuestos estimados', _estimatedTax),
-          _amountRow('Total estimado', _estimatedTotal, bold: true),
+          _amountRow('Subtotal', _vm.subtotal),
+          _amountRow('Impuestos estimados', _vm.estimatedTax),
+          _amountRow('Total estimado', _vm.estimatedTotal, bold: true),
           Text(
             'El servidor confirma el total y los impuestos al cobrar.',
             style: Theme.of(context).textTheme.labelSmall,
@@ -600,15 +310,15 @@ class _PosSaleTabState extends State<PosSaleTab> {
           _customerSelector(context),
           const SizedBox(height: 16),
           FilledButton.icon(
-            onPressed: _submitting || !canSell ? null : _submit,
-            icon: _submitting
+            onPressed: _vm.submitting || !canSell ? null : _submit,
+            icon: _vm.submitting
                 ? const SizedBox(
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.point_of_sale_rounded),
-            label: Text(_submitting ? 'Procesando…' : 'Cobrar'),
+            label: Text(_vm.submitting ? 'Procesando…' : 'Cobrar'),
           ),
           if (!canSell)
             const Padding(
@@ -670,7 +380,7 @@ class _PosSaleTabState extends State<PosSaleTab> {
           ),
           IconButton(
             tooltip: 'Eliminar',
-            onPressed: () => _removeLine(line),
+            onPressed: () => _vm.removeLine(line),
             icon: const Icon(Icons.close_rounded, size: 18),
           ),
         ],
@@ -695,7 +405,7 @@ class _PosSaleTabState extends State<PosSaleTab> {
   }
 
   Widget _paymentSelector(BuildContext context) {
-    if (_methods.isEmpty) {
+    if (_vm.methods.isEmpty) {
       return const Text('No hay métodos de pago disponibles.');
     }
     return InputDecorator(
@@ -706,9 +416,9 @@ class _PosSaleTabState extends State<PosSaleTab> {
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
           isExpanded: true,
-          value: _paymentMethodId,
+          value: _vm.paymentMethodId,
           items: [
-            for (final method in _methods)
+            for (final method in _vm.methods)
               DropdownMenuItem(
                 value: method.id,
                 child: Text(
@@ -716,7 +426,7 @@ class _PosSaleTabState extends State<PosSaleTab> {
                 ),
               ),
           ],
-          onChanged: (value) => setState(() => _paymentMethodId = value),
+          onChanged: _vm.setPaymentMethod,
         ),
       ),
     );
@@ -731,13 +441,13 @@ class _PosSaleTabState extends State<PosSaleTab> {
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String?>(
           isExpanded: true,
-          value: _customerId,
+          value: _vm.customerId,
           items: [
             const DropdownMenuItem<String?>(
               value: null,
               child: Text('Sin cliente'),
             ),
-            for (final customer in _customers)
+            for (final customer in _vm.customers)
               DropdownMenuItem<String?>(
                 value: customer.id,
                 child: Text(
@@ -745,7 +455,7 @@ class _PosSaleTabState extends State<PosSaleTab> {
                 ),
               ),
           ],
-          onChanged: (value) => setState(() => _customerId = value),
+          onChanged: _vm.setCustomer,
         ),
       ),
     );

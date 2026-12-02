@@ -1,15 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
-import '../catalog/catalog_repository.dart';
 import '../commerce/commerce_models.dart';
 import '../pos/pos_shared.dart';
-import '../purchasing/purchasing_shared.dart';
-import 'offline_demo_data.dart';
 import 'offline_models.dart';
-import 'offline_store.dart';
 import 'offline_sync_service.dart';
+import 'viewmodels/offline_view_model.dart';
 
 class SyncScreen extends StatefulWidget {
   const SyncScreen({
@@ -32,133 +31,56 @@ class SyncScreen extends StatefulWidget {
 }
 
 class _SyncScreenState extends State<SyncScreen> {
-  late final CatalogRepository _catalog;
-  List<OfflineOperation> _operations = const <OfflineOperation>[];
-  List<SyncConflict> _conflicts = const <SyncConflict>[];
-  OfflineAllocation? _allocation;
-  DeviceInfo? _device;
-  bool _loading = true;
-  String? _error;
-
-  bool get _canAdjust =>
-      !widget.isDemo && posCan(widget.permissions, 'inventory.adjust');
-  bool get _canSell =>
-      !widget.isDemo && posCan(widget.permissions, 'sales.create');
+  late final OfflineViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    _catalog = CatalogRepository(api: widget.api, token: widget.token);
-    _refresh();
+    _vm = OfflineViewModel(
+      api: widget.api,
+      token: widget.token,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+      sync: widget.sync,
+    );
+    _vm.refresh();
   }
 
-  Future<void> _refresh() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _operations = demoOfflineOperations;
-        _conflicts = demoOfflineConflicts;
-        _allocation = demoOfflineAllocation;
-        _device = const DeviceInfo(id: 'demo-device', name: 'Tablet demo');
-        _loading = false;
-      });
-      return;
-    }
-
-    final sync = widget.sync;
-    if (sync == null) {
-      setState(() {
-        _error = 'La sincronización no está inicializada.';
-        _loading = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      var conflicts = <SyncConflict>[];
-      try {
-        conflicts = await sync.fetchConflicts();
-      } on ApiException {
-        conflicts = <SyncConflict>[];
-      }
-      if (!mounted) return;
-      setState(() {
-        _operations = OfflineStore.operations();
-        _conflicts = conflicts;
-        _allocation = OfflineStore.allocation();
-        _device = OfflineStore.device();
-        _loading = false;
-      });
-      await sync.refreshCounts();
-    } on StateError catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
-  }
-
-  Future<void> _syncNow() async {
-    final sync = widget.sync;
-    if (sync == null || widget.isDemo) return;
-    await sync.flush();
-    await _refresh();
+  @override
+  void dispose() {
+    _vm.dispose();
+    super.dispose();
   }
 
   Future<void> _allocate() async {
-    final sync = widget.sync;
-    if (sync == null || !_canAdjust) return;
+    if (!_vm.canAdjust) return;
 
     final draft = await showDialog<_AllocationDraft>(
       context: context,
-      builder: (context) =>
-          _AllocationDialog(catalog: _catalog, isDemo: widget.isDemo),
+      builder: (context) => _AllocationDialog(onSearch: _vm.searchProducts),
     );
     if (draft == null) return;
 
-    final allocation = await sync.ensureAllocation(
+    final created = await _vm.allocateStock(
       items: draft.items,
       validMinutes: draft.validMinutes,
     );
-    if (!mounted) return;
-    if (allocation == null) {
-      posSnack(
-        context,
-        'No se pudo crear la asignación. Revisa la conexión y el stock.',
-        error: true,
-      );
-      return;
-    }
-    await _refresh();
+    if (!mounted || created) return;
+    posSnack(
+      context,
+      'No se pudo crear la asignación. Revisa la conexión y el stock.',
+      error: true,
+    );
   }
 
-  Future<void> _release() async {
-    final sync = widget.sync;
-    if (sync == null || !_canAdjust) return;
-    await sync.releaseAllocation();
-    await _refresh();
-  }
+  Future<void> _release() => _vm.releaseAllocation();
 
-  Future<void> _retry(OfflineOperation operation) async {
-    final sync = widget.sync;
-    if (sync == null) return;
-    await sync.retry(operation);
-    await _refresh();
-  }
+  Future<void> _retry(OfflineOperation operation) => _vm.retry(operation);
 
-  Future<void> _discard(OfflineOperation operation) async {
-    await OfflineStore.deleteOperation(operation.id);
-    await widget.sync?.refreshCounts();
-    await _refresh();
-  }
+  Future<void> _discard(OfflineOperation operation) => _vm.discard(operation);
 
   Future<void> _resolve(SyncConflict conflict) async {
-    if (!_canSell || widget.sync == null) return;
+    if (!_vm.canSell) return;
     var resolution = 'use_server';
     final notes = TextEditingController();
 
@@ -222,23 +144,34 @@ class _SyncScreenState extends State<SyncScreen> {
       ),
     );
 
+    final notesText = notes.text;
+    notes.dispose();
+
     if (save != true) return;
-    try {
-      await widget.sync!.resolveConflict(
-        conflict.id,
-        resolution: resolution,
-        notes: notes.text,
-      );
-      await _refresh();
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
-    }
+    final resolved = await _vm.resolveConflict(
+      conflict,
+      resolution: resolution,
+      notes: notesText,
+    );
+    if (!mounted || resolved) return;
+    posSnack(
+      context,
+      _vm.error ?? 'No se pudo resolver el conflicto.',
+      error: true,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) return const Center(child: CircularProgressIndicator());
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -252,10 +185,10 @@ class _SyncScreenState extends State<SyncScreen> {
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: _refresh,
+                  onPressed: _vm.refresh,
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar'),
                 ),
@@ -265,6 +198,11 @@ class _SyncScreenState extends State<SyncScreen> {
         ),
       );
     }
+
+    final allocation = _vm.allocation;
+    final device = _vm.device;
+    final operations = _vm.operations;
+    final conflicts = _vm.conflicts;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -278,40 +216,37 @@ class _SyncScreenState extends State<SyncScreen> {
                 Row(
                   children: [
                     Icon(
-                      _allocation?.isActive == true
+                      allocation?.isActive == true
                           ? Icons.cloud_done_outlined
                           : Icons.cloud_off_outlined,
-                      color: _allocation?.isActive == true
+                      color: allocation?.isActive == true
                           ? const Color(0xFF22C55E)
                           : const Color(0xFFF59E0B),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        _allocation?.isActive == true
+                        allocation?.isActive == true
                             ? 'Asignación offline activa'
                             : 'Sin asignación offline activa',
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
-                    if (widget.sync != null)
-                      ValueListenableBuilder<bool>(
-                        valueListenable: widget.sync!.online,
-                        builder: (context, online, _) => Chip(
-                          label: Text(online ? 'En línea' : 'Sin conexión'),
-                        ),
+                    if (_vm.hasSync)
+                      Chip(
+                        label: Text(_vm.online ? 'En línea' : 'Sin conexión'),
                       ),
                   ],
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Dispositivo: ${_device?.name ?? 'No registrado'}'
-                  '${_device == null ? '' : ' · ${_device!.id}'}',
+                  'Dispositivo: ${device?.name ?? 'No registrado'}'
+                  '${device == null ? '' : ' · ${device.id}'}',
                 ),
-                if (_allocation != null)
+                if (allocation != null)
                   Text(
-                    'Vigente hasta: ${posDate(_allocation!.validUntil)} · '
-                    '${_allocation!.status}',
+                    'Vigente hasta: ${posDate(allocation.validUntil)} · '
+                    '${allocation.status}',
                   ),
                 const SizedBox(height: 12),
                 Wrap(
@@ -319,17 +254,17 @@ class _SyncScreenState extends State<SyncScreen> {
                   runSpacing: 8,
                   children: [
                     FilledButton.icon(
-                      onPressed: widget.isDemo ? null : _syncNow,
+                      onPressed: _vm.canSyncNow ? _vm.syncNow : null,
                       icon: const Icon(Icons.sync_rounded),
                       label: const Text('Sincronizar ahora'),
                     ),
                     OutlinedButton.icon(
-                      onPressed: _canAdjust ? _allocate : null,
+                      onPressed: _vm.canAdjust ? _allocate : null,
                       icon: const Icon(Icons.inventory_2_outlined),
                       label: const Text('Asignar stock'),
                     ),
                     OutlinedButton.icon(
-                      onPressed: _canAdjust && _allocation != null
+                      onPressed: _vm.canAdjust && allocation != null
                           ? _release
                           : null,
                       icon: const Icon(Icons.lock_open_rounded),
@@ -341,7 +276,7 @@ class _SyncScreenState extends State<SyncScreen> {
             ),
           ),
         ),
-        if (_allocation != null) ...[
+        if (allocation != null) ...[
           const SizedBox(height: 16),
           Text(
             'Stock asignado',
@@ -349,7 +284,7 @@ class _SyncScreenState extends State<SyncScreen> {
                 ?.copyWith(fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 6),
-          for (final item in _allocation!.items)
+          for (final item in allocation.items)
             Card(
               margin: const EdgeInsets.only(bottom: 6),
               child: ListTile(
@@ -365,12 +300,12 @@ class _SyncScreenState extends State<SyncScreen> {
         ],
         const SizedBox(height: 20),
         Text(
-          'Operaciones pendientes (${_operations.length})',
+          'Operaciones pendientes (${operations.length})',
           style: Theme.of(context).textTheme.titleSmall
               ?.copyWith(fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 6),
-        if (_operations.isEmpty)
+        if (operations.isEmpty)
           const Card(
             child: Padding(
               padding: EdgeInsets.all(20),
@@ -378,7 +313,7 @@ class _SyncScreenState extends State<SyncScreen> {
             ),
           )
         else
-          for (final operation in _operations)
+          for (final operation in operations)
             Card(
               margin: const EdgeInsets.only(bottom: 6),
               child: ListTile(
@@ -399,7 +334,7 @@ class _SyncScreenState extends State<SyncScreen> {
                   '${operation.error == null ? '' : '\n${operation.error}'}',
                 ),
                 isThreeLine: operation.error != null,
-                trailing: widget.isDemo
+                trailing: _vm.isDemo
                     ? null
                     : PopupMenuButton<String>(
                         tooltip: 'Acciones',
@@ -422,12 +357,12 @@ class _SyncScreenState extends State<SyncScreen> {
             ),
         const SizedBox(height: 20),
         Text(
-          'Conflictos (${_conflicts.length})',
+          'Conflictos (${conflicts.length})',
           style: Theme.of(context).textTheme.titleSmall
               ?.copyWith(fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 6),
-        if (_conflicts.isEmpty)
+        if (conflicts.isEmpty)
           const Card(
             child: Padding(
               padding: EdgeInsets.all(20),
@@ -435,7 +370,7 @@ class _SyncScreenState extends State<SyncScreen> {
             ),
           )
         else
-          for (final conflict in _conflicts)
+          for (final conflict in conflicts)
             Card(
               margin: const EdgeInsets.only(bottom: 6),
               child: ListTile(
@@ -451,7 +386,7 @@ class _SyncScreenState extends State<SyncScreen> {
                   conflict.details['message']?.toString() ??
                       'Operación ${conflict.operationId}',
                 ),
-                trailing: _canSell
+                trailing: _vm.canSell
                     ? TextButton(
                         onPressed: () => _resolve(conflict),
                         child: const Text('Resolver'),
@@ -479,10 +414,9 @@ class _AllocationLine {
 }
 
 class _AllocationDialog extends StatefulWidget {
-  const _AllocationDialog({required this.catalog, required this.isDemo});
+  const _AllocationDialog({required this.onSearch});
 
-  final CatalogRepository catalog;
-  final bool isDemo;
+  final Future<List<ProductOption>> Function(String search) onSearch;
 
   @override
   State<_AllocationDialog> createState() => _AllocationDialogState();
@@ -502,10 +436,9 @@ class _AllocationDialogState extends State<_AllocationDialog> {
   }
 
   Future<void> _add() async {
-    final product = await pickPurchasingProduct(
-      context,
-      repository: widget.catalog,
-      isDemo: widget.isDemo,
+    final product = await showDialog<ProductOption>(
+      context: context,
+      builder: (context) => _ProductPickerDialog(onSearch: widget.onSearch),
     );
     if (product == null) return;
     setState(() => _lines.add(_AllocationLine(product)));
@@ -615,6 +548,101 @@ class _AllocationDialogState extends State<_AllocationDialog> {
           child: const Text('Cancelar'),
         ),
         FilledButton(onPressed: _submit, child: const Text('Asignar')),
+      ],
+    );
+  }
+}
+
+class _ProductPickerDialog extends StatefulWidget {
+  const _ProductPickerDialog({required this.onSearch});
+
+  final Future<List<ProductOption>> Function(String search) onSearch;
+
+  @override
+  State<_ProductPickerDialog> createState() => _ProductPickerDialogState();
+}
+
+class _ProductPickerDialogState extends State<_ProductPickerDialog> {
+  final _search = TextEditingController();
+  Timer? _debounce;
+  List<ProductOption> _products = const <ProductOption>[];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load([String search = '']) async {
+    setState(() => _loading = true);
+    final products = await widget.onSearch(search);
+    if (!mounted) return;
+    setState(() {
+      _products = products;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Seleccionar producto'),
+      content: SizedBox(
+        width: 480,
+        height: 420,
+        child: Column(
+          children: [
+            TextField(
+              controller: _search,
+              onChanged: (_) {
+                _debounce?.cancel();
+                _debounce = Timer(
+                  const Duration(milliseconds: 300),
+                  () => _load(_search.text),
+                );
+              },
+              decoration: const InputDecoration(
+                labelText: 'Buscar',
+                prefixIcon: Icon(Icons.search_rounded),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView.builder(
+                      itemCount: _products.length,
+                      itemBuilder: (context, index) {
+                        final product = _products[index];
+                        return ListTile(
+                          title: Text(product.name),
+                          subtitle: Text(
+                            [
+                              if (product.sku != null) product.sku!,
+                              money(product.price),
+                            ].join(' · '),
+                          ),
+                          onTap: () => Navigator.pop(context, product),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
       ],
     );
   }

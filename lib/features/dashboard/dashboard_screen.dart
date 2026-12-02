@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
-import '../demo/demo_data.dart';
 import '../shell/posly_modules.dart';
+import 'viewmodels/dashboard_view_model.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
@@ -11,6 +11,7 @@ class DashboardScreen extends StatefulWidget {
     required this.token,
     required this.isDemo,
     required this.onOpenModule,
+    this.permissions = const <String>{},
     this.visibleModuleIndices,
     super.key,
   });
@@ -19,6 +20,9 @@ class DashboardScreen extends StatefulWidget {
   final String? token;
   final bool isDemo;
   final ValueChanged<int> onOpenModule;
+
+  /// Permisos del usuario para decidir si puede ver indicadores financieros.
+  final Set<String> permissions;
 
   /// Índices de `poslyModules` que el usuario puede ver según sus permisos.
   /// `null` significa todos (modo demo o permisos aún no cargados).
@@ -29,40 +33,46 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  late Future<dynamic> _summary;
-
-  List<int> get _visibleIndices =>
-      widget.visibleModuleIndices ??
-      [for (var index = 0; index < poslyModules.length; index++) index];
+  late final DashboardViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    _summary = _loadSummary();
+    _vm = DashboardViewModel(
+      api: widget.api,
+      token: widget.token,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+      visibleModuleIndices: widget.visibleModuleIndices,
+    );
+    _vm.load();
   }
 
-  Future<dynamic> _loadSummary() => widget.isDemo
-      ? Future.value(demoDashboardSummary)
-      : widget.api.getJson('dashboard', token: widget.token);
-
-  void _refresh() {
-    setState(() => _summary = _loadSummary());
-  }
-
-  bool get _canOpenSales {
-    final index = moduleIndexForPath('sales');
-    return index != null && _visibleIndices.contains(index);
+  @override
+  void dispose() {
+    _vm.dispose();
+    super.dispose();
   }
 
   void _openSales() {
-    final index = moduleIndexForPath('sales');
-    if (index != null) widget.onOpenModule(index + 1);
+    final page = _vm.salesPageIndex;
+    if (page != null) widget.onOpenModule(page);
   }
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     final theme = Theme.of(context);
     final compact = MediaQuery.sizeOf(context).width < 600;
+    final metrics = _vm.metrics.length > 4
+        ? _vm.metrics.sublist(0, 4)
+        : _vm.metrics;
     return ListView(
       padding: EdgeInsets.fromLTRB(
         compact ? 20 : 30,
@@ -71,57 +81,51 @@ class _DashboardScreenState extends State<DashboardScreen> {
         32,
       ),
       children: [
-        if (widget.isDemo) ...[const _DemoNotice(), const SizedBox(height: 22)],
-        _WelcomeHeader(onRefresh: _refresh),
+        if (_vm.isDemo) ...[const _DemoNotice(), const SizedBox(height: 22)],
+        _WelcomeHeader(onRefresh: _vm.refresh),
         const SizedBox(height: 22),
         _WelcomeBanner(
-          isDemo: widget.isDemo,
-          onOpenSales: _canOpenSales ? _openSales : null,
+          isDemo: _vm.isDemo,
+          onOpenSales: _vm.canOpenSales ? _openSales : null,
         ),
         const SizedBox(height: 28),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Así va tu negocio',
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
+        if (!_vm.canSeeIndicators)
+          const _RestrictedIndicators()
+        else ...[
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Así va tu negocio',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.4,
+                  ),
                 ),
               ),
-            ),
-            Text(
-              'HOY',
-              style: theme.textTheme.labelSmall?.copyWith(
-                letterSpacing: 1.4,
-                fontWeight: FontWeight.w800,
-                color: PoslyColors.turquoise,
+              Text(
+                'HOY',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  letterSpacing: 1.4,
+                  fontWeight: FontWeight.w800,
+                  color: PoslyColors.turquoise,
+                ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        FutureBuilder<dynamic>(
-          future: _summary,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const _SummaryLoading();
-            }
-            if (snapshot.hasError) {
-              return _ErrorPanel(
-                message: snapshot.error.toString(),
-                onRetry: _refresh,
-              );
-            }
-            final metrics = _extractMetrics(snapshot.data);
-            if (metrics.isEmpty) {
-              return const _EmptyPanel(
-                message:
-                    'El backend respondió, pero todavía no hay indicadores '
-                    'disponibles para mostrar.',
-              );
-            }
-            return LayoutBuilder(
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (_vm.loading)
+            const _SummaryLoading()
+          else if (_vm.error != null)
+            _ErrorPanel(message: _vm.error!, onRetry: _vm.refresh)
+          else if (metrics.isEmpty)
+            const _EmptyPanel(
+              message:
+                  'El backend respondió, pero todavía no hay indicadores '
+                  'disponibles para mostrar.',
+            )
+          else
+            LayoutBuilder(
               builder: (context, constraints) {
                 final columns = constraints.maxWidth > 900
                     ? 4
@@ -134,26 +138,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   spacing: 14,
                   runSpacing: 14,
                   children: List.generate(
-                    metrics.length > 4 ? 4 : metrics.length,
+                    metrics.length,
                     (index) => SizedBox(
                       width: width,
                       child: _MetricCard(
-                        label: metrics[index].key,
+                        label: metrics[index].label,
                         value: metrics[index].value,
                         icon: _metricIcon(index),
                         index: index,
-                        showTrend: widget.isDemo,
+                        showTrend: _vm.isDemo,
                       ),
                     ),
                   ),
                 );
               },
-            );
-          },
-        ),
-        if (widget.isDemo) ...[
+            ),
+        ],
+        if (_vm.isDemo) ...[
           const SizedBox(height: 26),
-          const _SalesOverview(),
+          _SalesOverview(recentSales: _vm.recentSales),
         ],
         const SizedBox(height: 28),
         Row(
@@ -184,13 +187,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ? 3
                 : 2;
             final width = (constraints.maxWidth - (columns - 1) * 13) / columns;
+            final visibleIndices = _vm.visibleIndices;
             return Wrap(
               spacing: 13,
               runSpacing: 13,
               children: List.generate(
-                _visibleIndices.length > 4 ? 4 : _visibleIndices.length,
+                visibleIndices.length > 4 ? 4 : visibleIndices.length,
                 (position) {
-                  final moduleIndex = _visibleIndices[position];
+                  final moduleIndex = visibleIndices[position];
                   final module = poslyModules[moduleIndex];
                   return SizedBox(
                     width: width,
@@ -208,33 +212,67 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  List<MapEntry<String, String>> _extractMetrics(dynamic response) {
-    if (response is! Map) return const [];
-    final data = response['data'];
-    final source = data is Map ? data : response;
-    return source.entries
-        .where((entry) => entry.value is! Map && entry.value is! List)
-        .map(
-          (entry) => MapEntry(
-            _readable(entry.key.toString()),
-            entry.value?.toString() ?? '—',
-          ),
-        )
-        .toList();
-  }
-
-  String _readable(String value) {
-    final spaced = value.replaceAll(RegExp(r'[_-]+'), ' ');
-    if (spaced.isEmpty) return spaced;
-    return '${spaced[0].toUpperCase()}${spaced.substring(1)}';
-  }
-
   IconData _metricIcon(int index) => switch (index % 4) {
     0 => Icons.payments_outlined,
     1 => Icons.receipt_long_outlined,
     2 => Icons.inventory_2_outlined,
     _ => Icons.notifications_active_outlined,
   };
+}
+
+class _RestrictedIndicators extends StatelessWidget {
+  const _RestrictedIndicators();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: theme.colorScheme.outline),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: PoslyColors.turquoise.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(
+              Icons.inventory_2_outlined,
+              color: PoslyColors.turquoise,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Inicio operativo',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Tu rol no incluye los indicadores de ventas. Usa los '
+                  'accesos de abajo para operar tu sucursal.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _WelcomeHeader extends StatelessWidget {
@@ -679,7 +717,9 @@ class _TrendPill extends StatelessWidget {
 }
 
 class _SalesOverview extends StatelessWidget {
-  const _SalesOverview();
+  const _SalesOverview({required this.recentSales});
+
+  final List<Map<String, String>> recentSales;
 
   @override
   Widget build(BuildContext context) {
@@ -687,7 +727,7 @@ class _SalesOverview extends StatelessWidget {
       builder: (context, constraints) {
         final wide = constraints.maxWidth > 760;
         final chart = const _SalesChart();
-        final activity = const _RecentActivity();
+        final activity = _RecentActivity(sales: recentSales);
         if (!wide) {
           return Column(
             children: [
@@ -810,7 +850,9 @@ class _SalesChart extends StatelessWidget {
 }
 
 class _RecentActivity extends StatelessWidget {
-  const _RecentActivity();
+  const _RecentActivity({required this.sales});
+
+  final List<Map<String, String>> sales;
 
   @override
   Widget build(BuildContext context) {
@@ -828,7 +870,7 @@ class _RecentActivity extends StatelessWidget {
           const SizedBox(height: 4),
           Text('Últimos movimientos', style: theme.textTheme.bodySmall),
           const SizedBox(height: 12),
-          for (final sale in demoRecentSales)
+          for (final sale in sales)
             Expanded(
               child: _RecentSale(
                 code: sale['code']!,

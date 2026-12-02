@@ -16,6 +16,7 @@ Future<void> main() async {
 
   final api = ApiClient();
   final auth = AuthController(AuthRepository(api));
+  auth.onSessionCleared = OfflineStore.clearAll;
   api.onUnauthorized = auth.handleUnauthorized;
 
   final offline = OfflineSyncService(

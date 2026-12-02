@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../app/posly_theme.dart';
-import '../../core/api/api_client.dart';
 import '../commerce/commerce_models.dart';
 import '../commerce/commerce_repository.dart';
-import 'pos_demo_data.dart';
 import 'pos_shared.dart';
+import 'viewmodels/pos_history_view_model.dart';
 
 class PosHistoryTab extends StatefulWidget {
   const PosHistoryTab({
@@ -24,50 +23,38 @@ class PosHistoryTab extends StatefulWidget {
 }
 
 class PosHistoryTabState extends State<PosHistoryTab> {
-  List<SaleSummary> _sales = const <SaleSummary>[];
-  bool _loading = true;
-  String? _error;
+  late final PosHistoryViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    reload();
-  }
-
-  Future<void> reload() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _sales = demoPosSales;
-        _loading = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final sales = await widget.repository.fetchSales();
-      if (!mounted) return;
-      setState(() {
-        _sales = sales;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
+    _vm = PosHistoryViewModel(
+      repository: widget.repository,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _vm.reload();
   }
 
   @override
+  void dispose() {
+    _vm.dispose();
+    super.dispose();
+  }
+
+  Future<void> reload() => _vm.reload();
+
+  @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) return const Center(child: CircularProgressIndicator());
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -81,7 +68,7 @@ class PosHistoryTabState extends State<PosHistoryTab> {
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: reload,
@@ -103,7 +90,7 @@ class PosHistoryTabState extends State<PosHistoryTab> {
             children: [
               Expanded(
                 child: Text(
-                  '${_sales.length} ventas recientes',
+                  '${_vm.sales.length} ventas recientes',
                   style: Theme.of(context).textTheme.titleMedium
                       ?.copyWith(fontWeight: FontWeight.w800),
                 ),
@@ -117,14 +104,14 @@ class PosHistoryTabState extends State<PosHistoryTab> {
           ),
         ),
         Expanded(
-          child: _sales.isEmpty
+          child: _vm.sales.isEmpty
               ? const Center(child: Text('Todavía no hay ventas.'))
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: _sales.length,
+                  itemCount: _vm.sales.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
-                    final sale = _sales[index];
+                    final sale = _vm.sales[index];
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
@@ -172,7 +159,7 @@ class PosHistoryTabState extends State<PosHistoryTab> {
   }
 
   Future<void> _openDetail(SaleSummary sale) async {
-    if (widget.isDemo) {
+    if (_vm.isDemo) {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
@@ -191,44 +178,29 @@ class PosHistoryTabState extends State<PosHistoryTab> {
       return;
     }
 
-    try {
-      final detail = await widget.repository.fetchSale(sale.id);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => _SaleDetailDialog(
-          repository: widget.repository,
-          detail: detail,
-          permissions: widget.permissions,
-          onChanged: reload,
-        ),
+    final detail = await _vm.fetchDetail(sale.id);
+    if (!mounted) return;
+    if (detail == null) {
+      posSnack(
+        context,
+        _vm.actionError ?? 'No se pudo cargar la venta.',
+        error: true,
       );
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
+      return;
     }
+
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _SaleDetailDialog(viewModel: _vm, detail: detail),
+    );
   }
 }
 
 class _SaleDetailDialog extends StatelessWidget {
-  const _SaleDetailDialog({
-    required this.repository,
-    required this.detail,
-    required this.permissions,
-    required this.onChanged,
-  });
+  const _SaleDetailDialog({required this.viewModel, required this.detail});
 
-  final CommerceRepository repository;
+  final PosHistoryViewModel viewModel;
   final SaleDetail detail;
-  final Set<String> permissions;
-  final VoidCallback onChanged;
-
-  bool get _canCancel =>
-      detail.summary.status == 'confirmed' &&
-      posCan(permissions, 'sales.cancel');
-
-  bool get _canReturn =>
-      detail.summary.status != 'cancelled' &&
-      posCan(permissions, 'sales.refund');
 
   @override
   Widget build(BuildContext context) {
@@ -284,13 +256,13 @@ class _SaleDetailDialog extends StatelessWidget {
           icon: const Icon(Icons.receipt_long_rounded),
           label: const Text('Comprobante'),
         ),
-        if (_canReturn)
+        if (viewModel.canReturn(detail))
           OutlinedButton.icon(
             onPressed: () => _return(context),
             icon: const Icon(Icons.assignment_return_rounded),
             label: const Text('Devolver'),
           ),
-        if (_canCancel)
+        if (viewModel.canCancel(detail))
           FilledButton.icon(
             onPressed: () => _cancel(context),
             icon: const Icon(Icons.cancel_outlined),
@@ -301,16 +273,20 @@ class _SaleDetailDialog extends StatelessWidget {
   }
 
   Future<void> _showReceipt(BuildContext context) async {
-    try {
-      final receipt = await repository.fetchReceipt(detail.summary.id);
-      if (!context.mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => _ReceiptDialog(receipt: receipt),
+    final receipt = await viewModel.fetchReceipt(detail.summary.id);
+    if (!context.mounted) return;
+    if (receipt == null) {
+      posSnack(
+        context,
+        viewModel.actionError ?? 'No se pudo cargar el comprobante.',
+        error: true,
       );
-    } on ApiException catch (error) {
-      if (context.mounted) posSnack(context, error.message, error: true);
+      return;
     }
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _ReceiptDialog(receipt: receipt),
+    );
   }
 
   Future<void> _cancel(BuildContext context) async {
@@ -358,27 +334,19 @@ class _SaleDetailDialog extends StatelessWidget {
       ),
     );
 
-    if (save != true) return;
-    final reason = reasonController.text.trim();
-    if (reason.length < 10) {
-      if (context.mounted) {
-        posSnack(context, 'El motivo debe tener al menos 10 caracteres.');
-      }
+    if (save != true || !context.mounted) return;
+
+    final outcome = await viewModel.cancelSale(
+      saleId: detail.summary.id,
+      reason: reasonController.text,
+      restock: restock,
+    );
+    if (!context.mounted) return;
+    if (!outcome.isSuccess) {
+      posSnack(context, outcome.message!, error: outcome.isError);
       return;
     }
-
-    try {
-      await repository.cancelSale(
-        saleId: detail.summary.id,
-        reason: reason,
-        restock: restock,
-      );
-      if (!context.mounted) return;
-      Navigator.pop(context);
-      onChanged();
-    } on ApiException catch (error) {
-      if (context.mounted) posSnack(context, error.message, error: true);
-    }
+    Navigator.pop(context);
   }
 
   Future<void> _return(BuildContext context) async {
@@ -447,36 +415,23 @@ class _SaleDetailDialog extends StatelessWidget {
       ),
     );
 
-    if (save != true) return;
-    final reason = reasonController.text.trim();
-    final items = <Map<String, Object?>>[];
-    for (final item in detail.items) {
-      final raw = controllers[item.id]!.text.trim().replaceAll(',', '.');
-      final quantity = double.tryParse(raw) ?? 0;
-      if (quantity > 0) {
-        items.add({'sale_item_id': item.id, 'quantity': quantity.toString()});
-      }
-    }
+    if (save != true || !context.mounted) return;
 
-    if (reason.length < 3 || items.isEmpty) {
-      if (context.mounted) {
-        posSnack(context, 'Captura al menos una cantidad y un motivo válido.');
-      }
+    final quantities = {
+      for (final item in detail.items)
+        if (controllers[item.id] != null) item.id: controllers[item.id]!.text,
+    };
+    final outcome = await viewModel.returnSale(
+      saleId: detail.summary.id,
+      quantities: quantities,
+      reason: reasonController.text,
+    );
+    if (!context.mounted) return;
+    if (!outcome.isSuccess) {
+      posSnack(context, outcome.message!, error: outcome.isError);
       return;
     }
-
-    try {
-      await repository.returnSale(
-        saleId: detail.summary.id,
-        items: items,
-        reason: reason,
-      );
-      if (!context.mounted) return;
-      Navigator.pop(context);
-      onChanged();
-    } on ApiException catch (error) {
-      if (context.mounted) posSnack(context, error.message, error: true);
-    }
+    Navigator.pop(context);
   }
 }
 

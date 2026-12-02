@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
-import '../commerce/commerce_repository.dart';
 import '../offline/offline_sync_service.dart';
 import 'pos_cash_tab.dart';
 import 'pos_customers_tab.dart';
 import 'pos_history_tab.dart';
 import 'pos_sale_tab.dart';
+import 'viewmodels/pos_view_model.dart';
 
 class PosScreen extends StatefulWidget {
   const PosScreen({
@@ -32,7 +32,7 @@ class PosScreen extends StatefulWidget {
 class _PosScreenState extends State<PosScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
-  late final CommerceRepository _repository;
+  late final PosViewModel _vm;
   final GlobalKey<PosHistoryTabState> _historyKey =
       GlobalKey<PosHistoryTabState>();
   final GlobalKey<PosCashTabState> _cashKey = GlobalKey<PosCashTabState>();
@@ -40,21 +40,39 @@ class _PosScreenState extends State<PosScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 4, vsync: this);
-    _repository = CommerceRepository(api: widget.api, token: widget.token);
+    _vm = PosViewModel(
+      api: widget.api,
+      token: widget.token,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _tabs = TabController(length: 4, vsync: this)..addListener(_onTabChanged);
+  }
+
+  void _onTabChanged() {
+    _vm.onTabChanged(_tabs.index);
   }
 
   @override
   void dispose() {
+    _tabs.removeListener(_onTabChanged);
     _tabs.dispose();
+    _vm.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     return Column(
       children: [
-        if (widget.isDemo)
+        if (_vm.isDemo)
           Container(
             width: double.infinity,
             margin: const EdgeInsets.fromLTRB(20, 16, 20, 0),
@@ -102,9 +120,9 @@ class _PosScreenState extends State<PosScreen>
             controller: _tabs,
             children: [
               PosSaleTab(
-                repository: _repository,
-                isDemo: widget.isDemo,
-                permissions: widget.permissions,
+                repository: _vm.repository,
+                isDemo: _vm.isDemo,
+                permissions: _vm.permissions,
                 offline: widget.offline,
                 onSaleCompleted: () {
                   _historyKey.currentState?.reload();
@@ -113,20 +131,20 @@ class _PosScreenState extends State<PosScreen>
               ),
               PosHistoryTab(
                 key: _historyKey,
-                repository: _repository,
-                isDemo: widget.isDemo,
-                permissions: widget.permissions,
+                repository: _vm.repository,
+                isDemo: _vm.isDemo,
+                permissions: _vm.permissions,
               ),
               PosCashTab(
                 key: _cashKey,
-                repository: _repository,
-                isDemo: widget.isDemo,
-                permissions: widget.permissions,
+                repository: _vm.repository,
+                isDemo: _vm.isDemo,
+                permissions: _vm.permissions,
               ),
               PosCustomersTab(
-                repository: _repository,
-                isDemo: widget.isDemo,
-                permissions: widget.permissions,
+                repository: _vm.repository,
+                isDemo: _vm.isDemo,
+                permissions: _vm.permissions,
               ),
             ],
           ),

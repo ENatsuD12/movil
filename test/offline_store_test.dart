@@ -56,4 +56,53 @@ void main() {
     await OfflineStore.deleteOperation('op-1');
     expect(OfflineStore.operations(), isEmpty);
   });
+
+  test('clearAll borra cola, metadatos y caché y deja las cajas usables',
+      () async {
+    final temp = await Directory.systemTemp.createTemp('posly_offline_clear');
+    addTearDown(() async {
+      await Hive.close();
+      if (await temp.exists()) {
+        await temp.delete(recursive: true);
+      }
+    });
+
+    await OfflineStore.initialize(
+      path: temp.path,
+      encryptionKey: Uint8List(32),
+    );
+
+    await OfflineStore.saveOperation(
+      OfflineOperation(
+        id: 'op-1',
+        type: 'sale.create',
+        payload: const {'total': 10},
+        createdAt: DateTime(2026, 11, 30),
+      ),
+    );
+    await OfflineStore.saveAllocation(
+      OfflineAllocation(
+        id: 'a1',
+        validUntil: DateTime(2026, 12, 1),
+        items: const [
+          AllocationItem(productId: 'p1', name: 'Leche', allocated: 10),
+        ],
+      ),
+    );
+    await OfflineStore.saveDevice(const DeviceInfo(id: 'd1', name: 'Tablet'));
+    await OfflineStore.setCache('products', {
+      'items': [1, 2, 3],
+    });
+
+    await OfflineStore.clearAll();
+
+    expect(OfflineStore.operations(), isEmpty);
+    expect(OfflineStore.allocation(), isNull);
+    expect(OfflineStore.device(), isNull);
+    expect(OfflineStore.getCache('products'), isNull);
+
+    // Las cajas siguen abiertas y operativas tras la limpieza.
+    await OfflineStore.setCache('after', 'ok');
+    expect(OfflineStore.getCache('after'), 'ok');
+  });
 }

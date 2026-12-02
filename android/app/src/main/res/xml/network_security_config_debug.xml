@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Network Security Config SOLO para debug y profile.
+
+  El manifest de main declara android:usesCleartextTraffic="false" y no
+  referencia este archivo, por lo que el build de release nunca permite HTTP en
+  claro. Este archivo se referencia únicamente desde
+  src/debug/AndroidManifest.xml y src/profile/AndroidManifest.xml.
+
+  Se permite HTTP en claro exclusivamente a los hosts de desarrollo:
+  - 10.0.2.2    emulador Android -> host (backend local)
+  - localhost   backend local en el dispositivo / adb reverse
+  - 127.0.0.1   idem
+  - 10.3.3.236  backend local en la LAN de pruebas
+  Cualquier otro host sigue exigiendo HTTPS.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.3.3.236</domain>
+    </domain-config>
+</network-security-config>

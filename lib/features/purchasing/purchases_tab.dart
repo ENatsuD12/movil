@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../../app/posly_theme.dart';
-import '../../core/api/api_client.dart';
 import '../catalog/catalog_repository.dart';
 import '../commerce/commerce_models.dart';
 import '../commerce/commerce_repository.dart';
-import 'purchasing_demo_data.dart';
 import 'purchasing_models.dart';
 import 'purchasing_repository.dart';
 import 'purchasing_shared.dart';
+import 'viewmodels/purchases_view_model.dart';
 
 class PurchasesTab extends StatefulWidget {
   const PurchasesTab({
@@ -31,71 +30,28 @@ class PurchasesTab extends StatefulWidget {
 }
 
 class _PurchasesTabState extends State<PurchasesTab> {
-  List<PurchaseSummary> _purchases = const <PurchaseSummary>[];
-  List<SupplierSummary> _suppliers = const <SupplierSummary>[];
-  List<PaymentMethodOption> _methods = const <PaymentMethodOption>[];
-  bool _loading = true;
-  String? _error;
-
-  bool get _canCreate =>
-      !widget.isDemo && purchasingCan(widget.permissions, 'purchases.create');
+  late final PurchasesViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _vm = PurchasesViewModel(
+      repository: widget.repository,
+      commerce: widget.commerce,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _vm.load();
   }
 
-  Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _purchases = demoPurchases;
-        _suppliers = demoSuppliers;
-        _methods = const [
-          PaymentMethodOption(
-            id: 'demo-cash',
-            code: 'CASH',
-            name: 'Efectivo',
-            isDigital: false,
-          ),
-        ];
-        _loading = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final purchases = await widget.repository.fetchPurchases();
-      final suppliers = await widget.repository.fetchSuppliers();
-      var methods = <PaymentMethodOption>[];
-      try {
-        methods = await widget.commerce.fetchPaymentMethods();
-      } on ApiException {
-        methods = <PaymentMethodOption>[];
-      }
-      if (!mounted) return;
-      setState(() {
-        _purchases = purchases;
-        _suppliers = suppliers;
-        _methods = methods;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
+  @override
+  void dispose() {
+    _vm.dispose();
+    super.dispose();
   }
 
   Future<void> _openDetail(PurchaseSummary purchase) async {
-    if (widget.isDemo) {
+    if (_vm.isDemo) {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
@@ -117,30 +73,32 @@ class _PurchasesTabState extends State<PurchasesTab> {
       return;
     }
 
-    try {
-      final detail = await widget.repository.fetchPurchase(purchase.id);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => _PurchaseDetailDialog(
-          repository: widget.repository,
-          methods: _methods,
-          initial: detail,
-          canPay: _canCreate,
-          onChange: _load,
-        ),
+    final opened = await _vm.openPurchase(purchase.id);
+    if (!mounted) return;
+    if (!opened) {
+      purchasingSnack(
+        context,
+        _vm.error ?? 'No se pudo cargar la compra.',
+        error: true,
       );
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
+      return;
     }
+
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _PurchaseDetailDialog(
+        viewModel: _vm,
+        onChange: _vm.load,
+      ),
+    );
   }
 
   Future<void> _createPurchase() async {
-    if (!_canCreate) {
+    if (!_vm.canCreate) {
       purchasingSnack(context, 'No tienes permiso para registrar compras.');
       return;
     }
-    if (_suppliers.isEmpty) {
+    if (_vm.suppliers.isEmpty) {
       purchasingSnack(context, 'Primero registra un proveedor.', error: true);
       return;
     }
@@ -148,51 +106,62 @@ class _PurchasesTabState extends State<PurchasesTab> {
     final draft = await showDialog<_PurchaseDraft>(
       context: context,
       builder: (context) => _PurchaseFormDialog(
-        suppliers: _suppliers,
-        methods: _methods,
+        suppliers: _vm.suppliers,
+        methods: _vm.methods,
         catalog: widget.catalog,
         isDemo: widget.isDemo,
       ),
     );
     if (draft == null) return;
 
-    try {
-      final result = await widget.repository.createPurchase(
-        supplierId: draft.supplierId,
-        items: draft.items,
-        condition: draft.condition,
-        paymentMethodId: draft.paymentMethodId,
-        invoiceReference: draft.invoiceReference,
-        notes: draft.notes,
+    final result = await _vm.createPurchase(
+      supplierId: draft.supplierId,
+      items: draft.items,
+      condition: draft.condition,
+      paymentMethodId: draft.paymentMethodId,
+      invoiceReference: draft.invoiceReference,
+      notes: draft.notes,
+    );
+    if (!mounted) return;
+    if (result == null) {
+      purchasingSnack(
+        context,
+        _vm.error ?? 'No se pudo registrar la compra.',
+        error: true,
       );
-      await _load();
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(result.number),
-          content: Text(
-            'Total: ${money(result.total)}\n'
-            '${purchaseConditionLabel(result.condition)} · '
-            '${purchasePaymentLabel(result.paymentStatus)}',
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Entendido'),
-            ),
-          ],
-        ),
-      );
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
+      return;
     }
+
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(result.number),
+        content: Text(
+          'Total: ${money(result.total)}\n'
+          '${purchaseConditionLabel(result.condition)} · '
+          '${purchasePaymentLabel(result.paymentStatus)}',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Entendido'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) return const Center(child: CircularProgressIndicator());
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -206,10 +175,10 @@ class _PurchasesTabState extends State<PurchasesTab> {
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: _load,
+                  onPressed: _vm.load,
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar'),
                 ),
@@ -234,7 +203,7 @@ class _PurchasesTabState extends State<PurchasesTab> {
                 ),
               ),
               FilledButton.icon(
-                onPressed: _canCreate ? _createPurchase : null,
+                onPressed: _vm.canCreate ? _createPurchase : null,
                 icon: const Icon(Icons.add_shopping_cart_rounded),
                 label: const Text('Nueva compra'),
               ),
@@ -242,14 +211,14 @@ class _PurchasesTabState extends State<PurchasesTab> {
           ),
         ),
         Expanded(
-          child: _purchases.isEmpty
+          child: _vm.purchases.isEmpty
               ? const Center(child: Text('No hay compras registradas.'))
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: _purchases.length,
+                  itemCount: _vm.purchases.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
-                    final purchase = _purchases[index];
+                    final purchase = _vm.purchases[index];
                     return Card(
                       child: ListTile(
                         leading: const Icon(
@@ -596,17 +565,11 @@ class _PurchaseFormDialogState extends State<_PurchaseFormDialog> {
 
 class _PurchaseDetailDialog extends StatefulWidget {
   const _PurchaseDetailDialog({
-    required this.repository,
-    required this.methods,
-    required this.initial,
-    required this.canPay,
+    required this.viewModel,
     required this.onChange,
   });
 
-  final PurchasingRepository repository;
-  final List<PaymentMethodOption> methods;
-  final PurchaseDetail initial;
-  final bool canPay;
+  final PurchasesViewModel viewModel;
   final VoidCallback onChange;
 
   @override
@@ -614,22 +577,13 @@ class _PurchaseDetailDialog extends StatefulWidget {
 }
 
 class _PurchaseDetailDialogState extends State<_PurchaseDetailDialog> {
-  late PurchaseDetail _detail = widget.initial;
-  bool _busy = false;
-
-  Future<void> _reload() async {
-    final detail = await widget.repository.fetchPurchase(_detail.summary.id);
-    if (!mounted) return;
-    setState(() => _detail = detail);
-    widget.onChange();
-  }
-
   Future<void> _pay() async {
-    if (widget.methods.isEmpty) {
+    final methods = widget.viewModel.methods;
+    if (methods.isEmpty) {
       purchasingSnack(context, 'No hay métodos de pago disponibles.');
       return;
     }
-    var methodId = widget.methods.first.id;
+    var methodId = methods.first.id;
     final reference = TextEditingController();
 
     final save = await showDialog<bool>(
@@ -643,7 +597,7 @@ class _PurchaseDetailDialogState extends State<_PurchaseDetailDialog> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Total: ${money(_detail.summary.total)}',
+                  'Total: ${money(widget.viewModel.purchaseDetail!.summary.total)}',
                   style: const TextStyle(fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 12),
@@ -653,7 +607,7 @@ class _PurchaseDetailDialogState extends State<_PurchaseDetailDialog> {
                     labelText: 'Método de pago',
                   ),
                   items: [
-                    for (final method in widget.methods)
+                    for (final method in methods)
                       DropdownMenuItem(
                         value: method.id,
                         child: Text(method.name),
@@ -688,86 +642,104 @@ class _PurchaseDetailDialogState extends State<_PurchaseDetailDialog> {
     );
 
     if (save != true) return;
-    setState(() => _busy = true);
-    try {
-      await widget.repository.payPurchase(
-        purchaseId: _detail.summary.id,
-        paymentMethodId: methodId,
-        reference: reference.text,
+    final paid = await widget.viewModel.pay(
+      paymentMethodId: methodId,
+      reference: reference.text,
+    );
+    if (!mounted) return;
+    if (paid) {
+      widget.onChange();
+    } else {
+      purchasingSnack(
+        context,
+        widget.viewModel.error ?? 'No se pudo pagar la compra.',
+        error: true,
       );
-      await _reload();
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final purchase = _detail.summary;
-    final canPay =
-        widget.canPay &&
-        purchase.condition == 'credit' &&
-        purchase.paymentStatus == 'pending';
-    return AlertDialog(
-      title: Text(purchase.number),
-      content: SizedBox(
-        width: 520,
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            Text(
-              '${purchase.supplierName} · '
-              '${purchaseConditionLabel(purchase.condition)} · '
-              '${purchasePaymentLabel(purchase.paymentStatus)}',
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            Text('Fecha: ${purchasingDate(purchase.purchasedAt)}'),
-            if (purchase.dueAt != null)
-              Text('Vence: ${purchasingDate(purchase.dueAt)}'),
-            const Divider(height: 20),
-            for (final line in _detail.lines)
-              ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: Text(line.productName),
-                subtitle: Text(
-                  '${line.purchaseQuantity.toStringAsFixed(0)} × '
-                  '${money(line.purchaseUnitPrice)} · '
-                  'base ${line.baseQuantity.toStringAsFixed(0)}',
-                ),
-                trailing: Text(
-                  money(line.subtotal),
+    return ListenableBuilder(
+      listenable: widget.viewModel,
+      builder: (context, _) {
+        final detail = widget.viewModel.purchaseDetail;
+        if (detail == null) {
+          return AlertDialog(
+            title: const Text('Compra'),
+            content: const Text('No se pudo cargar la compra.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cerrar'),
+              ),
+            ],
+          );
+        }
+
+        final purchase = detail.summary;
+        final canPay = widget.viewModel.canPayDetail;
+        final busy = widget.viewModel.detailBusy;
+        return AlertDialog(
+          title: Text(purchase.number),
+          content: SizedBox(
+            width: 520,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                Text(
+                  '${purchase.supplierName} · '
+                  '${purchaseConditionLabel(purchase.condition)} · '
+                  '${purchasePaymentLabel(purchase.paymentStatus)}',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
-              ),
-            const Divider(height: 20),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Text(
-                'Total ${money(purchase.total)}',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
+                Text('Fecha: ${purchasingDate(purchase.purchasedAt)}'),
+                if (purchase.dueAt != null)
+                  Text('Vence: ${purchasingDate(purchase.dueAt)}'),
+                const Divider(height: 20),
+                for (final line in detail.lines)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(line.productName),
+                    subtitle: Text(
+                      '${line.purchaseQuantity.toStringAsFixed(0)} × '
+                      '${money(line.purchaseUnitPrice)} · '
+                      'base ${line.baseQuantity.toStringAsFixed(0)}',
+                    ),
+                    trailing: Text(
+                      money(line.subtotal),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                const Divider(height: 20),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    'Total ${money(purchase.total)}',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cerrar'),
-        ),
-        if (canPay)
-          FilledButton.icon(
-            onPressed: _busy ? null : _pay,
-            icon: const Icon(Icons.payments_rounded),
-            label: const Text('Pagar compra'),
           ),
-      ],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cerrar'),
+            ),
+            if (canPay)
+              FilledButton.icon(
+                onPressed: busy ? null : _pay,
+                icon: const Icon(Icons.payments_rounded),
+                label: const Text('Pagar compra'),
+              ),
+          ],
+        );
+      },
     );
   }
 }

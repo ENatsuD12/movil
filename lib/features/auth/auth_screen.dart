@@ -4,8 +4,7 @@ import '../../app/demo_mode.dart';
 import '../../app/posly_theme.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../shared/posly_brand_mark.dart';
-
-enum _AuthMode { welcome, login, register, forgotPassword }
+import 'viewmodels/auth_view_model.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({required this.auth, super.key});
@@ -22,9 +21,14 @@ class _AuthScreenState extends State<AuthScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
-  _AuthMode _mode = _AuthMode.welcome;
+  late final AuthViewModel _vm;
   bool _obscurePassword = true;
-  String? _successMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _vm = AuthViewModel(controller: widget.auth);
+  }
 
   @override
   void dispose() {
@@ -32,23 +36,20 @@ class _AuthScreenState extends State<AuthScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     _confirmController.dispose();
+    _vm.dispose();
     super.dispose();
   }
 
-  void _setMode(_AuthMode mode) {
-    widget.auth.clearError();
-    setState(() {
-      _mode = mode;
-      _successMessage = null;
-      _formKey.currentState?.reset();
-    });
+  void _setMode(AuthMode mode) {
+    _vm.setMode(mode);
+    _formKey.currentState?.reset();
   }
 
   /// El backend v1 solo expone login/logout/me: el alta de cuenta y la
   /// recuperación de contraseña se gestionan desde la web o por el
   /// administrador (F-01 y F-10).
   void _showWebOnlyNotice() {
-    widget.auth.clearError();
+    _vm.clearError();
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text(
@@ -61,43 +62,23 @@ class _AuthScreenState extends State<AuthScreen> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    setState(() => _successMessage = null);
 
-    switch (_mode) {
-      case _AuthMode.login:
-        await widget.auth.login(
-          _emailController.text.trim(),
-          _passwordController.text,
-        );
-      case _AuthMode.register:
-        final success = await widget.auth.register(
-          name: _nameController.text.trim(),
-          email: _emailController.text.trim(),
-          password: _passwordController.text,
-        );
-        if (success && mounted && !widget.auth.isAuthenticated) {
-          setState(() {
-            _mode = _AuthMode.login;
-            _successMessage =
-                'Cuenta creada. Inicia sesión para comenzar a usar PoSly.';
-          });
-        }
-      case _AuthMode.forgotPassword:
-        final success = await widget.auth.sendPasswordReset(
-          _emailController.text.trim(),
-        );
-        if (success && mounted) {
-          setState(() {
-            _successMessage = 'Si el correo está registrado, recibirás instrucciones para recuperar tu contraseña.';
-          });
-        }
-      case _AuthMode.welcome:
-        break;
-    }
+    await _vm.submit(
+      name: _nameController.text.trim(),
+      email: _emailController.text.trim(),
+      password: _passwordController.text,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildScreen(context),
+    );
+  }
+
+  Widget _buildScreen(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final isLight = Theme.of(context).brightness == Brightness.light;
     return Scaffold(
@@ -136,7 +117,7 @@ class _AuthScreenState extends State<AuthScreen> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (_mode == _AuthMode.welcome) ...[
+        if (_vm.mode == AuthMode.welcome) ...[
           const SizedBox(height: 24),
           _compactHero(),
           const SizedBox(height: 30),
@@ -200,7 +181,7 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
               const SizedBox(height: 17),
               Text(
-                _mode == _AuthMode.forgotPassword
+                _vm.mode == AuthMode.forgotPassword
                     ? 'Recupera el acceso a tu tienda'
                     : 'Tu tienda, bajo control.',
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
@@ -314,7 +295,7 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Widget _authPanel() {
-    if (_mode == _AuthMode.welcome) return _welcomePanel();
+    if (_vm.mode == AuthMode.welcome) return _welcomePanel();
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(28),
@@ -360,7 +341,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 ],
               ),
               const SizedBox(height: 24),
-              if (_mode == _AuthMode.register) ...[
+              if (_vm.mode == AuthMode.register) ...[
                 TextFormField(
                   controller: _nameController,
                   textCapitalization: TextCapitalization.words,
@@ -386,15 +367,15 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
                 validator: _validateEmail,
               ),
-              if (_mode != _AuthMode.forgotPassword) ...[
+              if (_vm.mode != AuthMode.forgotPassword) ...[
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: _passwordController,
                   obscureText: _obscurePassword,
-                  textInputAction: _mode == _AuthMode.register
+                  textInputAction: _vm.mode == AuthMode.register
                       ? TextInputAction.next
                       : TextInputAction.done,
-                  autofillHints: _mode == _AuthMode.login
+                  autofillHints: _vm.mode == AuthMode.login
                       ? const [AutofillHints.password]
                       : const [AutofillHints.newPassword],
                   onFieldSubmitted: (_) => _submit(),
@@ -418,14 +399,14 @@ class _AuthScreenState extends State<AuthScreen> {
                     if (value == null || value.isEmpty) {
                       return 'Escribe tu contraseña.';
                     }
-                    if (_mode == _AuthMode.register && value.length < 8) {
+                    if (_vm.mode == AuthMode.register && value.length < 8) {
                       return 'Usa al menos 8 caracteres.';
                     }
                     return null;
                   },
                 ),
               ],
-              if (_mode == _AuthMode.register) ...[
+              if (_vm.mode == AuthMode.register) ...[
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: _confirmController,
@@ -441,7 +422,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       : null,
                 ),
               ],
-              if (_mode == _AuthMode.login)
+              if (_vm.mode == AuthMode.login)
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
@@ -449,18 +430,18 @@ class _AuthScreenState extends State<AuthScreen> {
                     child: const Text('¿Olvidaste tu contraseña?'),
                   ),
                 ),
-              if (widget.auth.errorMessage != null) ...[
+              if (_vm.errorMessage != null) ...[
                 const SizedBox(height: 12),
-                _notice(widget.auth.errorMessage!, isError: true),
+                _notice(_vm.errorMessage!, isError: true),
               ],
-              if (_successMessage != null) ...[
+              if (_vm.successMessage != null) ...[
                 const SizedBox(height: 12),
-                _notice(_successMessage!),
+                _notice(_vm.successMessage!),
               ],
               const SizedBox(height: 16),
               ElevatedButton(
-                onPressed: widget.auth.isBusy ? null : _submit,
-                child: widget.auth.isBusy
+                onPressed: _vm.isBusy ? null : _submit,
+                child: _vm.isBusy
                     ? const SizedBox(
                         width: 21,
                         height: 21,
@@ -481,7 +462,7 @@ class _AuthScreenState extends State<AuthScreen> {
               if (isDemoModeEnabled) ...[
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
-                  onPressed: widget.auth.enterDemoMode,
+                  onPressed: _vm.enterDemoMode,
                   icon: const Icon(Icons.visibility_outlined),
                   label: const Text('Explorar dashboard de demostración'),
                   style: OutlinedButton.styleFrom(
@@ -496,9 +477,9 @@ class _AuthScreenState extends State<AuthScreen> {
                   ),
                 ),
               ],
-              if (_mode == _AuthMode.forgotPassword)
+              if (_vm.mode == AuthMode.forgotPassword)
                 TextButton(
-                  onPressed: () => _setMode(_AuthMode.login),
+                  onPressed: () => _setMode(AuthMode.login),
                   child: const Text('Volver a iniciar sesión'),
                 ),
             ],
@@ -525,7 +506,7 @@ class _AuthScreenState extends State<AuthScreen> {
             const Text('Administra tu punto de venta con más claridad.'),
             const SizedBox(height: 26),
             ElevatedButton(
-              onPressed: () => _setMode(_AuthMode.login),
+              onPressed: () => _setMode(AuthMode.login),
               child: const Text('Iniciar sesión'),
             ),
             const SizedBox(height: 12),
@@ -544,7 +525,7 @@ class _AuthScreenState extends State<AuthScreen> {
             if (isDemoModeEnabled) ...[
               const SizedBox(height: 12),
               OutlinedButton.icon(
-                onPressed: widget.auth.enterDemoMode,
+                onPressed: _vm.enterDemoMode,
                 icon: const Icon(Icons.visibility_outlined),
                 label: const Text('Explorar modo demo'),
                 style: OutlinedButton.styleFrom(
@@ -584,25 +565,25 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
-  String get _heading => switch (_mode) {
-    _AuthMode.login => 'Qué bueno verte',
-    _AuthMode.register => 'Crea tu cuenta',
-    _AuthMode.forgotPassword => 'Recuperar contraseña',
-    _AuthMode.welcome => 'Bienvenido',
+  String get _heading => switch (_vm.mode) {
+    AuthMode.login => 'Qué bueno verte',
+    AuthMode.register => 'Crea tu cuenta',
+    AuthMode.forgotPassword => 'Recuperar contraseña',
+    AuthMode.welcome => 'Bienvenido',
   };
 
-  String get _subheading => switch (_mode) {
-    _AuthMode.login => 'Ingresa tus datos para continuar.',
-    _AuthMode.register => 'Completa tus datos para comenzar.',
-    _AuthMode.forgotPassword => 'Te enviaremos instrucciones a tu correo.',
-    _AuthMode.welcome => '',
+  String get _subheading => switch (_vm.mode) {
+    AuthMode.login => 'Ingresa tus datos para continuar.',
+    AuthMode.register => 'Completa tus datos para comenzar.',
+    AuthMode.forgotPassword => 'Te enviaremos instrucciones a tu correo.',
+    AuthMode.welcome => '',
   };
 
-  String get _submitLabel => switch (_mode) {
-    _AuthMode.login => 'Iniciar sesión',
-    _AuthMode.register => 'Crear cuenta',
-    _AuthMode.forgotPassword => 'Enviar instrucciones',
-    _AuthMode.welcome => 'Continuar',
+  String get _submitLabel => switch (_vm.mode) {
+    AuthMode.login => 'Iniciar sesión',
+    AuthMode.register => 'Crear cuenta',
+    AuthMode.forgotPassword => 'Enviar instrucciones',
+    AuthMode.welcome => 'Continuar',
   };
 
   String? _validateEmail(String? value) {

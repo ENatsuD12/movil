@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fondo del icono adaptativo de PoSly (mipmap-anydpi-v26/ic_launcher.xml).
+         Blanco puro: el logo oficial (LOGO-CLARO.png) está pensado para fondos
+         claros. Ver docs/ICONOS.md. -->
+    <color name="ic_launcher_background">#FFFFFF</color>
+</resources>

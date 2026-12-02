@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:posly/core/auth/auth_controller.dart';
 import 'package:posly/core/auth/auth_repository.dart';
@@ -122,6 +124,42 @@ void main() {
         'Sucursal 2A',
         'Sucursal 2B',
       ]);
+    });
+
+    test('invoca onSessionCleared una sola vez al cerrar sesión', () async {
+      final controller = AuthController(_Gateway());
+      await controller.restoreSession();
+      var calls = 0;
+      controller.onSessionCleared = () async => calls++;
+
+      await controller.logout();
+      expect(calls, 1);
+      expect(controller.isAuthenticated, isFalse);
+
+      // Un segundo logout ya no tiene sesión que cerrar.
+      await controller.logout();
+      expect(calls, 1);
+    });
+
+    test('invoca onSessionCleared una sola vez al recibir 401', () async {
+      final controller = AuthController(_Gateway());
+      await controller.restoreSession();
+      var calls = 0;
+      final cleared = Completer<void>();
+      controller.onSessionCleared = () async {
+        calls++;
+        if (!cleared.isCompleted) cleared.complete();
+      };
+
+      controller.handleUnauthorized();
+      await cleared.future;
+      // Un segundo 401 del mismo evento no debe repetir la limpieza.
+      controller.handleUnauthorized();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(calls, 1);
+      expect(controller.isAuthenticated, isFalse);
+      expect(controller.errorMessage, contains('expiró'));
     });
   });
 }

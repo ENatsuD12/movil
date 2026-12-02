@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:graphify/graphify.dart';
 
 import 'project_compliance.dart';
+import 'viewmodels/compliance_view_model.dart';
 
 /// Pantalla que resume, con gráficas de Graphify (Apache ECharts), cuántos
 /// puntos de la guía técnica están cumplidos, parciales o pendientes.
@@ -15,10 +16,12 @@ class ComplianceScreen extends StatefulWidget {
 class _ComplianceScreenState extends State<ComplianceScreen> {
   late final GraphifyController _totalsController;
   late final GraphifyController _categoryController;
+  late final ComplianceViewModel _vm;
 
   @override
   void initState() {
     super.initState();
+    _vm = ComplianceViewModel();
     _totalsController = GraphifyController();
     _categoryController = GraphifyController();
   }
@@ -27,15 +30,22 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
   void dispose() {
     _totalsController.dispose();
     _categoryController.dispose();
+    _vm.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     final theme = Theme.of(context);
-    final totals = complianceTotals;
-    final total = complianceItems.length;
-    final cumplido = totals[ComplianceStatus.cumplido] ?? 0;
+    final total = _vm.total;
+    final cumplido = _vm.countFor(ComplianceStatus.cumplido);
 
     return ListView(
       padding: const EdgeInsets.all(24),
@@ -54,7 +64,7 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Última revisión: $complianceLastReviewed.',
+          'Última revisión: ${_vm.lastReviewed}.',
           style: theme.textTheme.bodySmall,
         ),
         const SizedBox(height: 18),
@@ -69,17 +79,17 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
             ),
             _SummaryChip(
               label: 'Parciales',
-              value: totals[ComplianceStatus.parcial] ?? 0,
+              value: _vm.countFor(ComplianceStatus.parcial),
               color: ComplianceStatus.parcial.color,
             ),
             _SummaryChip(
               label: 'Pendientes',
-              value: totals[ComplianceStatus.pendiente] ?? 0,
+              value: _vm.countFor(ComplianceStatus.pendiente),
               color: ComplianceStatus.pendiente.color,
             ),
             _SummaryChip(
               label: 'Avance',
-              value: total == 0 ? 0 : ((cumplido / total) * 100).round(),
+              value: _vm.compliancePercent,
               suffix: '%',
               color: '#03BBD7',
             ),
@@ -127,8 +137,8 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
           },
         ),
         const SizedBox(height: 20),
-        for (final category in complianceCategories) ...[
-          _CategoryCard(category: category),
+        for (final category in _vm.categories) ...[
+          _CategoryCard(category: category, items: _vm.itemsFor(category)),
           const SizedBox(height: 12),
         ],
       ],
@@ -136,7 +146,7 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
   }
 
   Map<String, dynamic> _distributionOptions(ThemeData theme) {
-    final totals = complianceTotals;
+    final totals = _vm.totals;
     final textColor = _hex(theme.colorScheme.onSurface);
     final border = _hex(theme.colorScheme.surface);
 
@@ -177,7 +187,8 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
   }
 
   Map<String, dynamic> _categoryOptions(ThemeData theme) {
-    final byCategory = complianceByCategory;
+    final byCategory = _vm.byCategory;
+    final categories = _vm.categories;
     final textColor = _hex(theme.colorScheme.onSurface);
     final gridColor = _hex(theme.colorScheme.outline.withValues(alpha: 0.35));
 
@@ -208,7 +219,7 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
       },
       'yAxis': {
         'type': 'category',
-        'data': complianceCategories,
+        'data': categories,
         'axisLabel': {'color': textColor},
         'axisLine': {
           'lineStyle': {'color': gridColor},
@@ -223,7 +234,7 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
             'barMaxWidth': 22,
             'itemStyle': {'color': status.color},
             'data': [
-              for (final category in complianceCategories)
+              for (final category in categories)
                 byCategory[category]?[status] ?? 0,
             ],
           },
@@ -324,16 +335,14 @@ class _ChartCard extends StatelessWidget {
 }
 
 class _CategoryCard extends StatelessWidget {
-  const _CategoryCard({required this.category});
+  const _CategoryCard({required this.category, required this.items});
 
   final String category;
+  final List<ComplianceItem> items;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final items = complianceItems
-        .where((item) => item.category == category)
-        .toList();
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),

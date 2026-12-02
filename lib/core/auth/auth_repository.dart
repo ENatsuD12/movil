@@ -332,6 +332,8 @@ class AuthRepository implements AuthGateway {
           result.activeBusinessId!,
           branches,
         ),
+        activeBranchId: enriched.activeBranchId ??
+            (branches.isNotEmpty ? branches.first.id : null),
       );
     } on ApiException {
       // Si /branches falla, se conservan las sucursales del login.

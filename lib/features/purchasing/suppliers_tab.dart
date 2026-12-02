@@ -1,13 +1,10 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../../app/posly_theme.dart';
-import '../../core/api/api_client.dart';
-import 'purchasing_demo_data.dart';
 import 'purchasing_models.dart';
 import 'purchasing_repository.dart';
 import 'purchasing_shared.dart';
+import 'viewmodels/suppliers_view_model.dart';
 
 class SuppliersTab extends StatefulWidget {
   const SuppliersTab({
@@ -27,67 +24,28 @@ class SuppliersTab extends StatefulWidget {
 
 class _SuppliersTabState extends State<SuppliersTab> {
   final _search = TextEditingController();
-  Timer? _debounce;
-  List<SupplierSummary> _suppliers = const <SupplierSummary>[];
-  bool _loading = true;
-  String? _error;
-
-  bool get _canManage =>
-      !widget.isDemo && purchasingCan(widget.permissions, 'suppliers.manage');
+  late final SuppliersViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _vm = SuppliersViewModel(
+      repository: widget.repository,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _vm.load();
   }
 
   @override
   void dispose() {
-    _debounce?.cancel();
     _search.dispose();
+    _vm.dispose();
     super.dispose();
   }
 
-  Future<void> _load([String search = '']) async {
-    if (widget.isDemo) {
-      final term = search.trim().toLowerCase();
-      if (!mounted) return;
-      setState(() {
-        _suppliers = demoSuppliers
-            .where(
-              (supplier) =>
-                  term.isEmpty ||
-                  supplier.tradeName.toLowerCase().contains(term) ||
-                  (supplier.phone?.toLowerCase().contains(term) ?? false),
-            )
-            .toList();
-        _loading = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final suppliers = await widget.repository.fetchSuppliers(search: search);
-      if (!mounted) return;
-      setState(() {
-        _suppliers = suppliers;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
-  }
-
   Future<void> _openForm([SupplierSummary? supplier]) async {
-    if (!_canManage) {
+    if (!_vm.canManage) {
       purchasingSnack(
         context,
         'No tienes permiso para administrar proveedores.',
@@ -101,28 +59,33 @@ class _SuppliersTabState extends State<SuppliersTab> {
     );
     if (draft == null) return;
 
-    try {
-      if (supplier == null) {
-        await widget.repository.createSupplier(draft);
-      } else {
-        await widget.repository.updateSupplier(supplier.id, draft);
-      }
-      await _load(_search.text);
-      if (mounted) {
-        purchasingSnack(
-          context,
-          supplier == null ? 'Proveedor creado.' : 'Proveedor actualizado.',
-        );
-      }
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
+    final saved = await _vm.save(supplier: supplier, draft: draft);
+    if (!mounted) return;
+    if (saved) {
+      purchasingSnack(
+        context,
+        supplier == null ? 'Proveedor creado.' : 'Proveedor actualizado.',
+      );
+    } else {
+      purchasingSnack(
+        context,
+        _vm.error ?? 'No se pudo guardar el proveedor.',
+        error: true,
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) return const Center(child: CircularProgressIndicator());
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -136,10 +99,10 @@ class _SuppliersTabState extends State<SuppliersTab> {
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: () => _load(_search.text),
+                  onPressed: () => _vm.load(_search.text),
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar'),
                 ),
@@ -159,13 +122,7 @@ class _SuppliersTabState extends State<SuppliersTab> {
               Expanded(
                 child: TextField(
                   controller: _search,
-                  onChanged: (_) {
-                    _debounce?.cancel();
-                    _debounce = Timer(
-                      const Duration(milliseconds: 350),
-                      () => _load(_search.text),
-                    );
-                  },
+                  onChanged: _vm.onSearchChanged,
                   decoration: const InputDecoration(
                     labelText: 'Buscar proveedor',
                     prefixIcon: Icon(Icons.search_rounded),
@@ -174,7 +131,7 @@ class _SuppliersTabState extends State<SuppliersTab> {
               ),
               const SizedBox(width: 8),
               FilledButton.icon(
-                onPressed: _canManage ? () => _openForm() : null,
+                onPressed: _vm.canManage ? () => _openForm() : null,
                 icon: const Icon(Icons.add_rounded),
                 label: const Text('Nuevo'),
               ),
@@ -182,14 +139,14 @@ class _SuppliersTabState extends State<SuppliersTab> {
           ),
         ),
         Expanded(
-          child: _suppliers.isEmpty
+          child: _vm.suppliers.isEmpty
               ? const Center(child: Text('No hay proveedores registrados.'))
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: _suppliers.length,
+                  itemCount: _vm.suppliers.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
-                    final supplier = _suppliers[index];
+                    final supplier = _vm.suppliers[index];
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
@@ -214,7 +171,7 @@ class _SuppliersTabState extends State<SuppliersTab> {
                         ),
                         trailing: IconButton(
                           tooltip: 'Editar proveedor',
-                          onPressed: _canManage
+                          onPressed: _vm.canManage
                               ? () => _openForm(supplier)
                               : null,
                           icon: const Icon(Icons.edit_outlined),

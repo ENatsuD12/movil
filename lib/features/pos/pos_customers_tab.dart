@@ -1,13 +1,10 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../../app/posly_theme.dart';
-import '../../core/api/api_client.dart';
 import '../commerce/commerce_models.dart';
 import '../commerce/commerce_repository.dart';
-import 'pos_demo_data.dart';
 import 'pos_shared.dart';
+import 'viewmodels/pos_customers_view_model.dart';
 
 class PosCustomersTab extends StatefulWidget {
   const PosCustomersTab({
@@ -27,79 +24,41 @@ class PosCustomersTab extends StatefulWidget {
 
 class _PosCustomersTabState extends State<PosCustomersTab> {
   final _searchController = TextEditingController();
-  Timer? _debounce;
-  List<CustomerSummary> _customers = const <CustomerSummary>[];
-  List<PaymentMethodOption> _methods = const <PaymentMethodOption>[];
-  bool _loading = true;
-  String? _error;
+  late final PosCustomersViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _vm = PosCustomersViewModel(
+      repository: widget.repository,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _vm.load();
   }
 
   @override
   void dispose() {
-    _debounce?.cancel();
     _searchController.dispose();
+    _vm.dispose();
     super.dispose();
   }
 
-  Future<void> _load([String search = '']) async {
-    if (widget.isDemo) {
-      final term = search.trim().toLowerCase();
-      if (!mounted) return;
-      setState(() {
-        _customers = demoPosCustomers.where((customer) {
-          return customer.name.toLowerCase().contains(term) ||
-              (customer.phone?.toLowerCase().contains(term) ?? false);
-        }).toList();
-        _methods = demoPosPaymentMethods;
-        _loading = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-
-    try {
-      final customers = await widget.repository.searchCustomers(search);
-      var methods = <PaymentMethodOption>[];
-      try {
-        methods = await widget.repository.fetchPaymentMethods();
-      } on ApiException {
-        methods = <PaymentMethodOption>[];
-      }
-      if (!mounted) return;
-      setState(() {
-        _customers = customers;
-        _methods = methods;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
-  }
-
   void _onSearchChanged(String value) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () {
-      _load(value);
-    });
+    _vm.onSearchChanged(value);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) return const Center(child: CircularProgressIndicator());
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -113,10 +72,10 @@ class _PosCustomersTabState extends State<PosCustomersTab> {
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: () => _load(),
+                  onPressed: () => _vm.load(),
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar'),
                 ),
@@ -126,9 +85,6 @@ class _PosCustomersTabState extends State<PosCustomersTab> {
         ),
       );
     }
-
-    final canCreate =
-        !widget.isDemo && posCan(widget.permissions, 'customers.create');
 
     return Column(
       children: [
@@ -148,7 +104,7 @@ class _PosCustomersTabState extends State<PosCustomersTab> {
               ),
               const SizedBox(width: 8),
               FilledButton.icon(
-                onPressed: canCreate ? () => _showCreateDialog() : null,
+                onPressed: _vm.canCreate ? () => _showCreateDialog() : null,
                 icon: const Icon(Icons.person_add_alt_1_rounded),
                 label: const Text('Nuevo cliente'),
               ),
@@ -156,14 +112,14 @@ class _PosCustomersTabState extends State<PosCustomersTab> {
           ),
         ),
         Expanded(
-          child: _customers.isEmpty
+          child: _vm.customers.isEmpty
               ? const Center(child: Text('No hay clientes para mostrar.'))
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: _customers.length,
+                  itemCount: _vm.customers.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
-                    final customer = _customers[index];
+                    final customer = _vm.customers[index];
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
@@ -200,7 +156,7 @@ class _PosCustomersTabState extends State<PosCustomersTab> {
   }
 
   Future<void> _openAccount(CustomerSummary customer) async {
-    if (widget.isDemo) {
+    if (_vm.isDemo) {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
@@ -220,22 +176,22 @@ class _PosCustomersTabState extends State<PosCustomersTab> {
       return;
     }
 
-    try {
-      final account = await widget.repository.fetchCustomerAccount(customer.id);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => _CustomerAccountDialog(
-          repository: widget.repository,
-          account: account,
-          methods: _methods,
-          canPay: posCan(widget.permissions, 'customers.manage'),
-          onUpdated: () => _load(_searchController.text),
-        ),
+    final account = await _vm.fetchAccount(customer.id);
+    if (!mounted) return;
+    if (account == null) {
+      posSnack(
+        context,
+        _vm.actionError ?? 'No se pudo cargar la cuenta del cliente.',
+        error: true,
       );
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
+      return;
     }
+
+    await showDialog<void>(
+      context: context,
+      builder: (context) =>
+          _CustomerAccountDialog(viewModel: _vm, account: account),
+    );
   }
 
   Future<void> _showCreateDialog() async {
@@ -285,40 +241,28 @@ class _PosCustomersTabState extends State<PosCustomersTab> {
       ),
     );
 
-    if (save != true) return;
-    final name = nameController.text.trim();
-    if (name.isEmpty) {
-      if (mounted) posSnack(context, 'El nombre es obligatorio.');
-      return;
-    }
+    if (save != true || !mounted) return;
 
-    try {
-      await widget.repository.createCustomer(
-        fullName: name,
-        phone: phoneController.text,
-        email: emailController.text,
-      );
-      await _load(_searchController.text);
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
+    final outcome = await _vm.createCustomer(
+      fullName: nameController.text,
+      phone: phoneController.text,
+      email: emailController.text,
+    );
+    if (!mounted) return;
+    if (!outcome.isSuccess) {
+      posSnack(context, outcome.message!, error: outcome.isError);
     }
   }
 }
 
 class _CustomerAccountDialog extends StatefulWidget {
   const _CustomerAccountDialog({
-    required this.repository,
+    required this.viewModel,
     required this.account,
-    required this.methods,
-    required this.canPay,
-    required this.onUpdated,
   });
 
-  final CommerceRepository repository;
+  final PosCustomersViewModel viewModel;
   final CustomerAccount account;
-  final List<PaymentMethodOption> methods;
-  final bool canPay;
-  final VoidCallback onUpdated;
 
   @override
   State<_CustomerAccountDialog> createState() => _CustomerAccountDialogState();
@@ -329,14 +273,14 @@ class _CustomerAccountDialogState extends State<_CustomerAccountDialog> {
   bool _busy = false;
 
   Future<void> _pay() async {
-    if (widget.methods.isEmpty) {
+    if (widget.viewModel.methods.isEmpty) {
       posSnack(context, 'No hay métodos de pago disponibles.', error: true);
       return;
     }
 
     final amountController = TextEditingController();
     final referenceController = TextEditingController();
-    var methodId = widget.methods.first.id;
+    var methodId = widget.viewModel.methods.first.id;
 
     final save = await showDialog<bool>(
       context: context,
@@ -370,7 +314,7 @@ class _CustomerAccountDialogState extends State<_CustomerAccountDialog> {
                     labelText: 'Método de pago',
                   ),
                   items: [
-                    for (final method in widget.methods)
+                    for (final method in widget.viewModel.methods)
                       DropdownMenuItem(
                         value: method.id,
                         child: Text(method.name),
@@ -404,39 +348,33 @@ class _CustomerAccountDialogState extends State<_CustomerAccountDialog> {
       ),
     );
 
-    if (save != true) return;
-    final amount = amountController.text.trim().replaceAll(',', '.');
-    if (amount.isEmpty || double.tryParse(amount) == null) {
-      if (mounted) posSnack(context, 'Captura un monto válido.');
+    if (save != true || !mounted) return;
+
+    setState(() => _busy = true);
+    final outcome = await widget.viewModel.pay(
+      customerId: _account.customer.id,
+      amount: amountController.text,
+      paymentMethodId: methodId,
+      reference: referenceController.text,
+    );
+    if (!mounted) return;
+    if (!outcome.isSuccess) {
+      setState(() => _busy = false);
+      posSnack(context, outcome.message!, error: outcome.isError);
       return;
     }
 
-    setState(() => _busy = true);
-    try {
-      final result = await widget.repository.payCustomer(
-        customerId: _account.customer.id,
-        amount: amount,
-        paymentMethodId: methodId,
-        reference: referenceController.text,
-      );
-      final updated = await widget.repository.fetchCustomerAccount(
-        _account.customer.id,
-      );
-      if (!mounted) return;
-      setState(() {
-        _account = updated;
-        _busy = false;
-      });
-      widget.onUpdated();
-      posSnack(
-        context,
-        'Abono aplicado. Nuevo saldo: ${money(result.balanceAfter)}',
-      );
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      posSnack(context, error.message, error: true);
-    }
+    final result = outcome.value!;
+    final updated = await widget.viewModel.fetchAccount(_account.customer.id);
+    if (!mounted) return;
+    setState(() {
+      if (updated != null) _account = updated;
+      _busy = false;
+    });
+    posSnack(
+      context,
+      'Abono aplicado. Nuevo saldo: ${money(result.balanceAfter)}',
+    );
   }
 
   @override
@@ -494,7 +432,7 @@ class _CustomerAccountDialogState extends State<_CustomerAccountDialog> {
           onPressed: () => Navigator.pop(context),
           child: const Text('Cerrar'),
         ),
-        if (widget.canPay && _account.balance > 0)
+        if (widget.viewModel.canPay && _account.balance > 0)
           FilledButton.icon(
             onPressed: _busy ? null : _pay,
             icon: const Icon(Icons.payments_rounded),

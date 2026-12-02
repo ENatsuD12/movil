@@ -6,8 +6,7 @@ import '../features/auth/auth_screen.dart';
 import '../features/offline/offline_sync_service.dart';
 import '../features/shell/posly_shell.dart';
 import 'posly_theme.dart';
-
-//prueba para ver si puedo subir cambios
+import 'viewmodels/app_view_model.dart';
 
 class PoslyApp extends StatefulWidget {
   const PoslyApp({
@@ -26,26 +25,24 @@ class PoslyApp extends StatefulWidget {
 }
 
 class _PoslyAppState extends State<PoslyApp> {
-  ThemeMode _themeMode = ThemeMode.light;
+  late final AppViewModel _vm = AppViewModel();
 
-  void _toggleTheme() {
-    setState(() {
-      _themeMode = _themeMode == ThemeMode.light
-          ? ThemeMode.dark
-          : ThemeMode.light;
-    });
+  @override
+  void dispose() {
+    _vm.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: widget.auth,
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.auth, _vm]),
       builder: (context, _) => MaterialApp(
         title: 'PoSly',
         debugShowCheckedModeBanner: false,
         theme: PoslyTheme.light,
         darkTheme: PoslyTheme.dark,
-        themeMode: _themeMode,
+        themeMode: _vm.themeMode,
         home: widget.auth.isInitializing
             ? const _StartupScreen()
             : widget.auth.isAuthenticated
@@ -53,8 +50,8 @@ class _PoslyAppState extends State<PoslyApp> {
                 auth: widget.auth,
                 api: widget.api,
                 offline: widget.offline,
-                onToggleTheme: _toggleTheme,
-                isDarkMode: _themeMode == ThemeMode.dark,
+                onToggleTheme: _vm.toggleTheme,
+                isDarkMode: _vm.isDarkMode,
               )
             : AuthScreen(auth: widget.auth),
       ),

@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../app/posly_theme.dart';
-import '../../core/api/api_client.dart';
 import '../commerce/commerce_models.dart';
-import 'purchasing_demo_data.dart';
 import 'purchasing_models.dart';
 import 'purchasing_repository.dart';
 import 'purchasing_shared.dart';
+import 'viewmodels/replenishment_view_model.dart';
 
 class ReplenishmentTab extends StatefulWidget {
   const ReplenishmentTab({
@@ -25,51 +24,23 @@ class ReplenishmentTab extends StatefulWidget {
 }
 
 class _ReplenishmentTabState extends State<ReplenishmentTab> {
-  List<MissingProduct> _missing = const <MissingProduct>[];
-  List<PurchaseListSummary> _lists = const <PurchaseListSummary>[];
-  bool _loading = true;
-  String? _error;
-
-  bool get _canGenerate =>
-      !widget.isDemo && purchasingCan(widget.permissions, 'purchases.create');
+  late final ReplenishmentViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _vm = ReplenishmentViewModel(
+      repository: widget.repository,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _vm.load();
   }
 
-  Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _missing = demoMissing;
-        _lists = demoPurchaseLists;
-        _loading = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final missing = await widget.repository.fetchMissing();
-      final lists = await widget.repository.fetchPurchaseLists();
-      if (!mounted) return;
-      setState(() {
-        _missing = missing;
-        _lists = lists;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
+  @override
+  void dispose() {
+    _vm.dispose();
+    super.dispose();
   }
 
   Future<void> _generate() async {
@@ -155,78 +126,74 @@ class _ReplenishmentTabState extends State<ReplenishmentTab> {
     );
 
     if (save != true) return;
-    try {
-      final result = await widget.repository.generateRecommendations(
-        analysisDays: int.tryParse(analysis.text) ?? 30,
-        coverageDays: int.tryParse(coverage.text) ?? 7,
-        targetDate: targetDate,
-        notes: notes.text,
-      );
-      await _load();
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(result.listNumber),
-          content: Text(
-            'Productos sugeridos: ${result.itemsCount}\n'
-            'Efectivo disponible: ${money(result.availableCash)}\n'
-            'Análisis: ${result.analysisDays} días · '
-            'Cobertura: ${result.coverageDays} días',
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Entendido'),
-            ),
-          ],
-        ),
-      );
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
-    }
-  }
-
-  Future<void> _openList(PurchaseListSummary list) async {
-    if (widget.isDemo) {
-      final detail = PurchaseListDetail(
-        summary: list,
-        items: demoPurchaseListItems,
-      );
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => _PurchaseListDialog(
-          repository: widget.repository,
-          initial: detail,
-          canDecide: false,
-          onChange: _load,
-        ),
+    final result = await _vm.generate(
+      analysisDays: int.tryParse(analysis.text) ?? 30,
+      coverageDays: int.tryParse(coverage.text) ?? 7,
+      targetDate: targetDate,
+      notes: notes.text,
+    );
+    if (!mounted) return;
+    if (result == null) {
+      purchasingSnack(
+        context,
+        _vm.error ?? 'No se pudieron generar las recomendaciones.',
+        error: true,
       );
       return;
     }
 
-    try {
-      final detail = await widget.repository.fetchPurchaseList(list.id);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => _PurchaseListDialog(
-          repository: widget.repository,
-          initial: detail,
-          canDecide: _canGenerate,
-          onChange: _load,
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(result.listNumber),
+        content: Text(
+          'Productos sugeridos: ${result.itemsCount}\n'
+          'Efectivo disponible: ${money(result.availableCash)}\n'
+          'Análisis: ${result.analysisDays} días · '
+          'Cobertura: ${result.coverageDays} días',
         ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Entendido'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openList(PurchaseListSummary list) async {
+    final opened = await _vm.openList(list);
+    if (!mounted) return;
+    if (!opened) {
+      purchasingSnack(
+        context,
+        _vm.error ?? 'No se pudo cargar la lista de compra.',
+        error: true,
       );
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
+      return;
     }
+
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _PurchaseListDialog(
+        viewModel: _vm,
+        onChange: _vm.load,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) return const Center(child: CircularProgressIndicator());
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -240,10 +207,10 @@ class _ReplenishmentTabState extends State<ReplenishmentTab> {
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: _load,
+                  onPressed: _vm.load,
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar'),
                 ),
@@ -267,7 +234,7 @@ class _ReplenishmentTabState extends State<ReplenishmentTab> {
               ),
             ),
             FilledButton.icon(
-              onPressed: _canGenerate ? _generate : null,
+              onPressed: _vm.canGenerate ? _generate : null,
               icon: const Icon(Icons.auto_awesome_rounded),
               label: const Text('Generar recomendaciones'),
             ),
@@ -280,7 +247,7 @@ class _ReplenishmentTabState extends State<ReplenishmentTab> {
               ?.copyWith(fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 6),
-        if (_missing.isEmpty)
+        if (_vm.missing.isEmpty)
           const Card(
             child: Padding(
               padding: EdgeInsets.all(20),
@@ -288,7 +255,7 @@ class _ReplenishmentTabState extends State<ReplenishmentTab> {
             ),
           )
         else
-          for (final product in _missing)
+          for (final product in _vm.missing)
             Card(
               margin: const EdgeInsets.only(bottom: 6),
               child: ListTile(
@@ -321,7 +288,7 @@ class _ReplenishmentTabState extends State<ReplenishmentTab> {
               ?.copyWith(fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 6),
-        if (_lists.isEmpty)
+        if (_vm.lists.isEmpty)
           const Card(
             child: Padding(
               padding: EdgeInsets.all(20),
@@ -329,7 +296,7 @@ class _ReplenishmentTabState extends State<ReplenishmentTab> {
             ),
           )
         else
-          for (final list in _lists)
+          for (final list in _vm.lists)
             Card(
               margin: const EdgeInsets.only(bottom: 6),
               child: ListTile(
@@ -356,15 +323,11 @@ class _ReplenishmentTabState extends State<ReplenishmentTab> {
 
 class _PurchaseListDialog extends StatefulWidget {
   const _PurchaseListDialog({
-    required this.repository,
-    required this.initial,
-    required this.canDecide,
+    required this.viewModel,
     required this.onChange,
   });
 
-  final PurchasingRepository repository;
-  final PurchaseListDetail initial;
-  final bool canDecide;
+  final ReplenishmentViewModel viewModel;
   final VoidCallback onChange;
 
   @override
@@ -372,21 +335,8 @@ class _PurchaseListDialog extends StatefulWidget {
 }
 
 class _PurchaseListDialogState extends State<_PurchaseListDialog> {
-  late PurchaseListDetail _detail = widget.initial;
-  bool _busy = false;
-
-  Future<void> _reload() async {
-    final detail = await widget.repository.fetchPurchaseList(
-      _detail.summary.id,
-    );
-    if (!mounted) return;
-    setState(() => _detail = detail);
-    widget.onChange();
-  }
-
   Future<void> _decide(PurchaseListItem item, String status) async {
     double? planned;
-    double? purchased;
     String? reason;
 
     if (status == 'modified') {
@@ -437,96 +387,115 @@ class _PurchaseListDialogState extends State<_PurchaseListDialog> {
       reason = reasonController.text;
     }
 
-    if (status == 'purchased') {
-      purchased = item.planned;
-    }
-
-    setState(() => _busy = true);
-    try {
-      await widget.repository.decideListItem(
-        listId: _detail.summary.id,
-        itemId: item.id,
-        status: status,
-        plannedQuantity: planned,
-        purchasedQuantity: purchased,
-        reason: reason,
+    final decided = await widget.viewModel.decideItem(
+      item,
+      status,
+      plannedQuantity: planned,
+      reason: reason,
+    );
+    if (!mounted) return;
+    if (decided) {
+      widget.onChange();
+    } else {
+      purchasingSnack(
+        context,
+        widget.viewModel.error ?? 'No se pudo actualizar la lista.',
+        error: true,
       );
-      await _reload();
-    } on ApiException catch (error) {
-      if (mounted) purchasingSnack(context, error.message, error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(_detail.summary.number),
-      content: SizedBox(
-        width: 560,
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            for (final item in _detail.items)
-              Card(
-                margin: const EdgeInsets.only(bottom: 6),
-                child: ListTile(
-                  title: Text(
-                    item.productName,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    'Sugerido ${item.recommended.toStringAsFixed(0)} · '
-                    'Plan ${item.planned.toStringAsFixed(0)} · '
-                    '${priorityLabel(item.priority)} · '
-                    '${listItemStatusLabel(item.status)}',
-                  ),
-                  trailing: widget.canDecide
-                      ? PopupMenuButton<String>(
-                          tooltip: 'Decidir',
-                          enabled: !_busy,
-                          onSelected: (value) => _decide(item, value),
-                          itemBuilder: (context) => const [
-                            PopupMenuItem(
-                              value: 'accepted',
-                              child: Text('Aceptar'),
-                            ),
-                            PopupMenuItem(
-                              value: 'modified',
-                              child: Text('Modificar cantidad'),
-                            ),
-                            PopupMenuItem(
-                              value: 'purchased',
-                              child: Text('Marcar comprado'),
-                            ),
-                            PopupMenuItem(
-                              value: 'postponed',
-                              child: Text('Posponer'),
-                            ),
-                            PopupMenuItem(
-                              value: 'cancelled',
-                              child: Text('Cancelar'),
-                            ),
-                          ],
-                        )
-                      : Text(
-                          item.estimatedTotal == null
-                              ? '—'
-                              : money(item.estimatedTotal!),
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                ),
+    return ListenableBuilder(
+      listenable: widget.viewModel,
+      builder: (context, _) {
+        final detail = widget.viewModel.listDetail;
+        if (detail == null) {
+          return AlertDialog(
+            title: const Text('Lista de compra'),
+            content: const Text('No se pudo cargar la lista.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cerrar'),
               ),
+            ],
+          );
+        }
+
+        final busy = widget.viewModel.listBusy;
+        final canDecide = widget.viewModel.canDecide;
+        return AlertDialog(
+          title: Text(detail.summary.number),
+          content: SizedBox(
+            width: 560,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final item in detail.items)
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    child: ListTile(
+                      title: Text(
+                        item.productName,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        'Sugerido ${item.recommended.toStringAsFixed(0)} · '
+                        'Plan ${item.planned.toStringAsFixed(0)} · '
+                        '${priorityLabel(item.priority)} · '
+                        '${listItemStatusLabel(item.status)}',
+                      ),
+                      trailing: canDecide
+                          ? PopupMenuButton<String>(
+                              tooltip: 'Decidir',
+                              enabled: !busy,
+                              onSelected: (value) => _decide(item, value),
+                              itemBuilder: (context) => const [
+                                PopupMenuItem(
+                                  value: 'accepted',
+                                  child: Text('Aceptar'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'modified',
+                                  child: Text('Modificar cantidad'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'purchased',
+                                  child: Text('Marcar comprado'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'postponed',
+                                  child: Text('Posponer'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'cancelled',
+                                  child: Text('Cancelar'),
+                                ),
+                              ],
+                            )
+                          : Text(
+                              item.estimatedTotal == null
+                                  ? '—'
+                                  : money(item.estimatedTotal!),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cerrar'),
+            ),
           ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cerrar'),
-        ),
-      ],
+        );
+      },
     );
   }
 }

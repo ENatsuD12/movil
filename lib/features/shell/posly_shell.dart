@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
 import '../../core/auth/auth_controller.dart';
-import '../../core/auth/auth_session.dart';
 import '../../core/security/security_service.dart';
 import '../catalog/catalog_screen.dart';
 import '../dashboard/dashboard_screen.dart';
@@ -18,6 +17,7 @@ import '../reports/notifications_screen.dart';
 import '../reports/reports_screen.dart';
 import '../settings/settings_screen.dart';
 import 'posly_modules.dart';
+import 'viewmodels/shell_view_model.dart';
 
 class PoslyShell extends StatefulWidget {
   const PoslyShell({
@@ -41,59 +41,36 @@ class PoslyShell extends StatefulWidget {
 
 class _PoslyShellState extends State<PoslyShell> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  final Set<PoslyModuleGroup> _expandedGroups = <PoslyModuleGroup>{};
-  int _selectedIndex = 0;
+  late final ShellViewModel _vm;
 
   bool get _isWide => MediaQuery.sizeOf(context).width >= 1000;
 
   bool get _isCompact => MediaQuery.sizeOf(context).width < 600;
 
-  int get _notificationsIndex => poslyModules.length + 1;
-
-  int get _syncIndex => poslyModules.length + 2;
-
-  int get _settingsIndex => poslyModules.length + 3;
-
-  bool _canSee(PoslyModule module) =>
-      widget.auth.isDemo ||
-      widget.auth.permissions.isEmpty ||
-      module.canView(widget.auth.permissions);
-
-  List<int> get _visibleModuleIndices => [
-    for (var index = 0; index < poslyModules.length; index++)
-      if (_canSee(poslyModules[index])) index,
-  ];
-
-  /// Módulos secundarios del grupo. Los accesos principales viven en la barra
-  /// inferior para no duplicar opciones.
-  List<int> _moduleIndicesFor(PoslyModuleGroup group) => [
-    for (var index = 1; index < poslyModules.length; index++)
-      if (poslyModules[index].group == group &&
-          _canSee(poslyModules[index]) &&
-          !_isBottomModule(index))
-        index,
-  ];
-
-  bool _isBottomModule(int index) {
-    if (_isWide) return false;
-    const bottomPaths = ['sales', 'online-orders', 'inventory'];
-    return bottomPaths.any((path) => moduleIndexForPath(path) == index);
+  @override
+  void initState() {
+    super.initState();
+    _vm = ShellViewModel(auth: widget.auth);
   }
 
-  String get _title {
-    if (_selectedIndex == 0) return 'Inicio';
-    if (_selectedIndex == _notificationsIndex) return 'Notificaciones';
-    if (_selectedIndex == _syncIndex) return 'Sincronización';
-    if (_selectedIndex == _settingsIndex) return 'Configuración';
-    final moduleIndex = _selectedIndex - 1;
-    if (moduleIndex < 0 || moduleIndex >= poslyModules.length) return 'Inicio';
-    return poslyModules[moduleIndex].title;
+  @override
+  void dispose() {
+    _vm.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildScaffold(context),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) {
     return Scaffold(
       key: _scaffoldKey,
+      onDrawerChanged: _vm.setDrawerOpen,
       appBar: AppBar(
         toolbarHeight: 72,
         titleSpacing: _isCompact ? 4 : 20,
@@ -102,14 +79,14 @@ class _PoslyShellState extends State<PoslyShell> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              _title,
+              _vm.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.titleLarge,
             ),
             const SizedBox(height: 2),
             Text(
-              widget.auth.contextLabel,
+              _vm.contextLabel,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall,
@@ -125,7 +102,7 @@ class _PoslyShellState extends State<PoslyShell> {
         ),
         actions: [
           if (_isWide) _ConnectionChip(online: widget.api.isOnline),
-          if (!widget.auth.isDemo && widget.auth.memberships.isNotEmpty)
+          if (_vm.canSwitchContext)
             IconButton(
               tooltip: 'Cambiar negocio o sucursal',
               onPressed: _showContextPicker,
@@ -133,8 +110,7 @@ class _PoslyShellState extends State<PoslyShell> {
             ),
           IconButton(
             tooltip: 'Notificaciones',
-            onPressed: () =>
-                setState(() => _selectedIndex = _notificationsIndex),
+            onPressed: _vm.openNotifications,
             icon: const Icon(Icons.notifications_none_rounded),
           ),
           PopupMenuButton<String>(
@@ -150,9 +126,9 @@ class _PoslyShellState extends State<PoslyShell> {
                     const Icon(Icons.logout_rounded),
                     const SizedBox(width: 10),
                     Text(
-                      widget.auth.userName == null
+                      _vm.userName == null
                           ? 'Cerrar sesión'
-                          : 'Salir de ${widget.auth.userName}',
+                          : 'Salir de ${_vm.userName}',
                     ),
                   ],
                 ),
@@ -164,7 +140,7 @@ class _PoslyShellState extends State<PoslyShell> {
                 radius: 18,
                 backgroundColor: PoslyColors.turquoise.withValues(alpha: 0.16),
                 child: Text(
-                  _avatarInitials,
+                  _vm.avatarInitials,
                   style: const TextStyle(
                     color: PoslyColors.navy,
                     fontWeight: FontWeight.w800,
@@ -334,7 +310,7 @@ class _PoslyShellState extends State<PoslyShell> {
                     muted: muted,
                     accent: accent,
                   ),
-                  if (_canSee(poslyModules.first))
+                  if (_vm.canSee(poslyModules.first))
                     _navItem(
                       index: 1,
                       title: poslyModules.first.title,
@@ -365,7 +341,7 @@ class _PoslyShellState extends State<PoslyShell> {
                   child: Divider(height: 1, color: border),
                 ),
                 _navItem(
-                  index: _settingsIndex,
+                  index: _vm.settingsIndex,
                   title: 'Configuración',
                   icon: Icons.settings_outlined,
                   isDrawer: isDrawer,
@@ -412,7 +388,7 @@ class _PoslyShellState extends State<PoslyShell> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              widget.auth.businessName,
+                              _vm.businessName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -422,9 +398,9 @@ class _PoslyShellState extends State<PoslyShell> {
                               ),
                             ),
                             Text(
-                              widget.auth.isDemo
+                              _vm.isDemo
                                   ? 'Modo demostración'
-                                  : widget.auth.branchName,
+                                  : _vm.branchName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(color: muted, fontSize: 11),
@@ -433,7 +409,7 @@ class _PoslyShellState extends State<PoslyShell> {
                         ),
                       ),
                       Icon(
-                        widget.auth.hasMultipleContexts
+                        _vm.hasMultipleContexts
                             ? Icons.swap_horiz_rounded
                             : Icons.more_horiz_rounded,
                         color: muted,
@@ -455,7 +431,7 @@ class _PoslyShellState extends State<PoslyShell> {
                     alpha: 0.16,
                   ),
                   child: Text(
-                    _avatarInitials,
+                    _vm.avatarInitials,
                     style: const TextStyle(
                       color: PoslyColors.navy,
                       fontWeight: FontWeight.w800,
@@ -469,7 +445,7 @@ class _PoslyShellState extends State<PoslyShell> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        widget.auth.userName ?? 'Usuario',
+                        _vm.userName ?? 'Usuario',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -479,7 +455,7 @@ class _PoslyShellState extends State<PoslyShell> {
                         ),
                       ),
                       Text(
-                        widget.auth.contextLabel,
+                        _vm.contextLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: muted, fontSize: 10.5),
@@ -510,13 +486,13 @@ class _PoslyShellState extends State<PoslyShell> {
     required Color muted,
     required Color accent,
   }) {
-    final selected = _selectedIndex == index;
+    final selected = _vm.selectedIndex == index;
     return Material(
       color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: () {
-          setState(() => _selectedIndex = index);
+          _vm.selectIndex(index);
           if (isDrawer) Navigator.pop(context);
         },
         child: Container(
@@ -573,11 +549,13 @@ class _PoslyShellState extends State<PoslyShell> {
     required Color accent,
     required Color border,
   }) {
-    final children = _moduleIndicesFor(group);
+    final children = _vm.moduleIndicesFor(group, isWide: _isWide);
     if (children.isEmpty) return const SizedBox.shrink();
 
-    final hasActive = children.any((index) => _selectedIndex == index + 1);
-    final expanded = _expandedGroups.contains(group) || hasActive;
+    final hasActive = children.any(
+      (index) => _vm.selectedIndex == index + 1,
+    );
+    final expanded = _vm.isGroupExpanded(group, isWide: _isWide);
 
     return Column(
       children: [
@@ -585,13 +563,7 @@ class _PoslyShellState extends State<PoslyShell> {
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(12),
-            onTap: () => setState(() {
-              if (expanded && !hasActive) {
-                _expandedGroups.remove(group);
-              } else {
-                _expandedGroups.add(group);
-              }
-            }),
+            onTap: () => _vm.toggleGroup(group, isWide: _isWide),
             child: Container(
               constraints: const BoxConstraints(minHeight: 46),
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -669,13 +641,13 @@ class _PoslyShellState extends State<PoslyShell> {
     required Color muted,
     required Color accent,
   }) {
-    final selected = _selectedIndex == index;
+    final selected = _vm.selectedIndex == index;
     return Material(
       color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: () {
-          setState(() => _selectedIndex = index);
+          _vm.selectIndex(index);
           if (isDrawer) Navigator.pop(context);
         },
         child: Container(
@@ -734,7 +706,7 @@ class _PoslyShellState extends State<PoslyShell> {
       final moduleIndex = moduleIndexForPath(path);
       if (moduleIndex == null) continue;
       final module = poslyModules[moduleIndex];
-      if (!_canSee(module)) continue;
+      if (!_vm.canSee(module)) continue;
       destinations.add(
         _BottomDestination(
           index: moduleIndex + 1,
@@ -768,12 +740,11 @@ class _PoslyShellState extends State<PoslyShell> {
                   child: Material(
                     color: Colors.transparent,
                     child: InkWell(
-                      onTap: () =>
-                          setState(() => _selectedIndex = destination.index),
+                      onTap: () => _vm.selectIndex(destination.index),
                       child: Container(
                         margin: const EdgeInsets.fromLTRB(4, 6, 4, 6),
                         decoration: BoxDecoration(
-                          color: _selectedIndex == destination.index
+                          color: _vm.selectedIndex == destination.index
                               ? accent
                               : Colors.transparent,
                           borderRadius: BorderRadius.circular(14),
@@ -784,7 +755,7 @@ class _PoslyShellState extends State<PoslyShell> {
                             Icon(
                               destination.icon,
                               size: 22,
-                              color: _selectedIndex == destination.index
+                              color: _vm.selectedIndex == destination.index
                                   ? selectedColor
                                   : Theme.of(context)
                                         .colorScheme
@@ -797,10 +768,11 @@ class _PoslyShellState extends State<PoslyShell> {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 10.5,
-                                fontWeight: _selectedIndex == destination.index
+                                fontWeight:
+                                    _vm.selectedIndex == destination.index
                                     ? FontWeight.w700
                                     : FontWeight.w500,
-                                color: _selectedIndex == destination.index
+                                color: _vm.selectedIndex == destination.index
                                     ? selectedColor
                                     : Theme.of(context)
                                           .colorScheme
@@ -835,21 +807,22 @@ class _PoslyShellState extends State<PoslyShell> {
       api: widget.api,
       token: widget.auth.accessToken,
       isDemo: widget.auth.isDemo,
-      visibleModuleIndices: _visibleModuleIndices,
-      onOpenModule: (index) => setState(() => _selectedIndex = index),
+      permissions: widget.auth.permissions,
+      visibleModuleIndices: _vm.visibleModuleIndices,
+      onOpenModule: _vm.selectIndex,
     );
   }
 
   Widget _selectedPage() {
-    if (_selectedIndex == 0) return _dashboardPage();
-    if (_selectedIndex == _notificationsIndex) {
+    if (_vm.selectedIndex == 0) return _dashboardPage();
+    if (_vm.selectedIndex == _vm.notificationsIndex) {
       return NotificationsScreen(
         api: widget.api,
         token: widget.auth.accessToken,
         isDemo: widget.auth.isDemo,
       );
     }
-    if (_selectedIndex == _syncIndex) {
+    if (_vm.selectedIndex == _vm.syncIndex) {
       return SyncScreen(
         api: widget.api,
         token: widget.auth.accessToken,
@@ -858,24 +831,24 @@ class _PoslyShellState extends State<PoslyShell> {
         sync: widget.offline,
       );
     }
-    if (_selectedIndex == _settingsIndex) {
+    if (_vm.selectedIndex == _vm.settingsIndex) {
       return SettingsScreen(
         auth: widget.auth,
         isDarkMode: widget.isDarkMode,
         onToggleTheme: widget.onToggleTheme,
-        onOpenSync: () => setState(() => _selectedIndex = _syncIndex),
+        onOpenSync: _vm.openSync,
         offline: widget.offline,
       );
     }
 
-    final moduleIndex = _selectedIndex - 1;
+    final moduleIndex = _vm.selectedIndex - 1;
     if (moduleIndex < 0 || moduleIndex >= poslyModules.length) {
       return _dashboardPage();
     }
 
     final module = poslyModules[moduleIndex];
-    if (!_canSee(module)) {
-      return _NoAccessScreen(onBack: () => setState(() => _selectedIndex = 0));
+    if (!_vm.canSee(module)) {
+      return _NoAccessScreen(onBack: _vm.goHome);
     }
 
     if (module.endpoints.any(
@@ -960,7 +933,7 @@ class _PoslyShellState extends State<PoslyShell> {
 
     return ModuleScreen(
       key: ValueKey(
-        '$_selectedIndex-${widget.auth.activeBusiness?.id}-'
+        '${_vm.selectedIndex}-${widget.auth.activeBusiness?.id}-'
         '${widget.auth.activeBranch?.id}',
       ),
       module: module,
@@ -972,11 +945,14 @@ class _PoslyShellState extends State<PoslyShell> {
   }
 
   Future<void> _showContextPicker() async {
-    final memberships = widget.auth.memberships;
-    if (memberships.isEmpty) {
+    if (!_vm.hasContexts) {
       _showMessage('No hay negocios o sucursales en tu sesión.');
       return;
     }
+
+    // El future se crea una sola vez para que las notificaciones del
+    // ViewModel no reinicien la carga dentro del `FutureBuilder`.
+    final optionsFuture = _vm.loadContextOptions();
 
     await showModalBottomSheet<void>(
       context: context,
@@ -987,8 +963,8 @@ class _PoslyShellState extends State<PoslyShell> {
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(context).height * 0.7,
           ),
-          child: FutureBuilder<List<_ContextOption>>(
-            future: _loadContextOptions(memberships),
+          child: FutureBuilder<List<ShellContextOption>>(
+            future: optionsFuture,
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
                 return const SizedBox(
@@ -1005,7 +981,7 @@ class _PoslyShellState extends State<PoslyShell> {
                 );
               }
 
-              final options = snapshot.data ?? const <_ContextOption>[];
+              final options = snapshot.data ?? const <ShellContextOption>[];
               if (options.length <= 1) {
                 final message = options.isEmpty
                     ? 'No tienes sucursales asignadas.'
@@ -1071,78 +1047,26 @@ class _PoslyShellState extends State<PoslyShell> {
     );
   }
 
-  Future<List<_ContextOption>> _loadContextOptions(
-    List<PoslyMembership> memberships,
-  ) async {
-    final options = <_ContextOption>[];
-
-    for (final membership in memberships) {
-      final business = membership.business;
-      if (business == null) continue;
-
-      var branches = membership.branches;
-      try {
-        final remote = await widget.auth.branchesForBusiness(business.id);
-        if (remote.isNotEmpty) branches = remote;
-      } on ApiException {
-        // Si /branches falla, se conservan las sucursales del login.
-      }
-
-      for (final branch in branches) {
-        options.add(
-          _ContextOption(
-            businessId: business.id,
-            branchId: branch.id,
-            businessName: business.tradeName,
-            branchName: branch.name,
-            isActive:
-                widget.auth.activeBusiness?.id == business.id &&
-                widget.auth.activeBranch?.id == branch.id,
-          ),
-        );
-      }
-    }
-
-    return options;
-  }
-
-  Future<void> _selectContext(_ContextOption option) async {
-    final isSameContext =
-        widget.auth.activeBusiness?.id == option.businessId &&
-        widget.auth.activeBranch?.id == option.branchId;
-    if (isSameContext) return;
-
-    final success = await widget.auth.selectContext(
-      businessId: option.businessId,
-      branchId: option.branchId,
-    );
+  Future<void> _selectContext(ShellContextOption option) async {
+    final success = await _vm.selectContext(option);
     if (!mounted) return;
-    if (success) {
-      setState(() => _selectedIndex = 0);
-    } else if (widget.auth.errorMessage != null) {
-      _showMessage(widget.auth.errorMessage!);
+    if (!success) {
+      _showMessage(_vm.error ?? 'No se pudo cambiar de negocio o sucursal.');
     }
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  String get _avatarInitials {
-    final name = widget.auth.userName?.trim();
-    if (name == null || name.isEmpty) return 'P';
-    final parts = name.split(RegExp(r'\s+'));
-    return parts.length == 1
-        ? parts.first.substring(0, 1).toUpperCase()
-        : '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _logout() async {
     await widget.auth.logout();
     if (!mounted || widget.auth.errorMessage == null) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(widget.auth.errorMessage!)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(widget.auth.errorMessage!)));
   }
 }
 
@@ -1239,22 +1163,6 @@ class _NoAccessScreen extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ContextOption {
-  const _ContextOption({
-    required this.businessId,
-    required this.branchId,
-    required this.businessName,
-    required this.branchName,
-    required this.isActive,
-  });
-
-  final String businessId;
-  final String branchId;
-  final String businessName;
-  final String branchName;
-  final bool isActive;
 }
 
 class _BottomDestination {

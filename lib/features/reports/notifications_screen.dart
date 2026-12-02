@@ -3,9 +3,8 @@ import 'package:flutter/material.dart';
 import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
 import '../pos/pos_shared.dart';
-import 'reports_demo_data.dart';
 import 'reports_models.dart';
-import 'reports_repository.dart';
+import 'viewmodels/notifications_view_model.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({
@@ -24,113 +23,58 @@ class NotificationsScreen extends StatefulWidget {
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
-  late final ReportsRepository _repository;
-  List<NotificationItem> _items = const <NotificationItem>[];
-  bool _loading = true;
-  String? _error;
-  bool _unreadOnly = false;
+  late final NotificationsViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    _repository = ReportsRepository(api: widget.api, token: widget.token);
-    _load();
+    _vm = NotificationsViewModel(
+      api: widget.api,
+      token: widget.token,
+      isDemo: widget.isDemo,
+    );
+    _vm.load();
   }
 
-  Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _items = _unreadOnly
-            ? demoNotifications.where((item) => item.isUnread).toList()
-            : demoNotifications;
-        _loading = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final items = await _repository.fetchNotifications(
-        unreadOnly: _unreadOnly,
-      );
-      if (!mounted) return;
-      setState(() {
-        _items = items;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
+  @override
+  void dispose() {
+    _vm.dispose();
+    super.dispose();
   }
 
   Future<void> _markRead(NotificationItem item) async {
-    if (!item.isUnread) return;
-    if (widget.isDemo) {
-      setState(() {
-        _items = [
-          for (final current in _items)
-            if (current.id == item.id)
-              NotificationItem(
-                id: current.id,
-                type: current.type,
-                title: current.title,
-                message: current.message,
-                severity: current.severity,
-                createdAt: current.createdAt,
-                readAt: DateTime.now(),
-              )
-            else
-              current,
-        ];
-      });
-      return;
-    }
-    try {
-      await _repository.markNotificationRead(item.id);
-      await _load();
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
+    final ok = await _vm.markRead(item);
+    if (!ok && mounted) {
+      posSnack(
+        context,
+        _vm.actionError ?? 'No se pudo marcar la notificación.',
+        error: true,
+      );
     }
   }
 
   Future<void> _markAll() async {
-    if (widget.isDemo) {
-      setState(() {
-        _items = [
-          for (final current in _items)
-            NotificationItem(
-              id: current.id,
-              type: current.type,
-              title: current.title,
-              message: current.message,
-              severity: current.severity,
-              createdAt: current.createdAt,
-              readAt: DateTime.now(),
-            ),
-        ];
-      });
-      return;
-    }
-    try {
-      await _repository.markAllNotificationsRead();
-      await _load();
-    } on ApiException catch (error) {
-      if (mounted) posSnack(context, error.message, error: true);
+    final ok = await _vm.markAllRead();
+    if (!ok && mounted) {
+      posSnack(
+        context,
+        _vm.actionError ?? 'No se pudieron marcar las notificaciones.',
+        error: true,
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    if (_vm.loading) return const Center(child: CircularProgressIndicator());
+    if (_vm.error != null) {
       return Center(
         child: Card(
           child: Padding(
@@ -144,10 +88,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   color: PoslyColors.turquoise,
                 ),
                 const SizedBox(height: 10),
-                Text(_error!, textAlign: TextAlign.center),
+                Text(_vm.error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: _load,
+                  onPressed: _vm.load,
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Reintentar'),
                 ),
@@ -158,7 +102,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       );
     }
 
-    final unread = _items.where((item) => item.isUnread).length;
+    final unread = _vm.unreadCount;
 
     return Column(
       children: [
@@ -175,11 +119,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               ),
               FilterChip(
                 label: const Text('Solo no leídas'),
-                selected: _unreadOnly,
-                onSelected: (value) {
-                  setState(() => _unreadOnly = value);
-                  _load();
-                },
+                selected: _vm.unreadOnly,
+                onSelected: _vm.setUnreadOnly,
               ),
               const SizedBox(width: 4),
               TextButton(
@@ -190,14 +131,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           ),
         ),
         Expanded(
-          child: _items.isEmpty
+          child: _vm.items.isEmpty
               ? const Center(child: Text('No tienes notificaciones.'))
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: _items.length,
+                  itemCount: _vm.items.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
-                    final item = _items[index];
+                    final item = _vm.items[index];
                     final color = _severityColor(item.severity);
                     return Card(
                       child: ListTile(

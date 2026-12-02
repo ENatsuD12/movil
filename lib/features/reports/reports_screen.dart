@@ -4,9 +4,8 @@ import 'package:graphify/graphify.dart';
 import '../../app/posly_theme.dart';
 import '../../core/api/api_client.dart';
 import '../commerce/commerce_models.dart';
-import 'reports_demo_data.dart';
 import 'reports_models.dart';
-import 'reports_repository.dart';
+import 'viewmodels/reports_view_model.dart';
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({
@@ -29,31 +28,25 @@ class ReportsScreen extends StatefulWidget {
 class _ReportsScreenState extends State<ReportsScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
-  late final ReportsRepository _repository;
-  late DateTime _from;
-  late DateTime _to;
+  late final ReportsViewModel _vm;
 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 6, vsync: this);
-    _repository = ReportsRepository(api: widget.api, token: widget.token);
-    final now = DateTime.now();
-    _to = now;
-    _from = DateTime(now.year, now.month, 1);
+    _vm = ReportsViewModel(
+      api: widget.api,
+      token: widget.token,
+      isDemo: widget.isDemo,
+      permissions: widget.permissions,
+    );
+    _tabs = TabController(length: _vm.tabs.length, vsync: this);
   }
 
   @override
   void dispose() {
     _tabs.dispose();
+    _vm.dispose();
     super.dispose();
-  }
-
-  void _setRange(DateTime from, DateTime to) {
-    setState(() {
-      _from = from;
-      _to = to;
-    });
   }
 
   Future<void> _pickRange() async {
@@ -61,24 +54,20 @@ class _ReportsScreenState extends State<ReportsScreen>
       context: context,
       firstDate: DateTime(2020),
       lastDate: DateTime.now(),
-      initialDateRange: DateTimeRange(start: _from, end: _to),
+      initialDateRange: DateTimeRange(start: _vm.from, end: _vm.to),
     );
-    if (range != null) _setRange(range.start, range.end);
+    if (range != null) _vm.setRange(range.start, range.end);
   }
-
-  String get _rangeLabel {
-    String format(DateTime date) =>
-        '${date.day.toString().padLeft(2, '0')}/'
-        '${date.month.toString().padLeft(2, '0')}/${date.year}';
-    return '${format(_from)} — ${format(_to)}';
-  }
-
-  String get _rangeKey =>
-      '${_from.year}-${_from.month}-${_from.day}-'
-      '${_to.year}-${_to.month}-${_to.day}';
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     return Column(
       children: [
         Padding(
@@ -90,10 +79,10 @@ class _ReportsScreenState extends State<ReportsScreen>
             children: [
               ChoiceChip(
                 label: const Text('Hoy'),
-                selected: _isToday,
+                selected: _vm.isToday,
                 onSelected: (_) {
                   final now = DateTime.now();
-                  _setRange(now, now);
+                  _vm.setRange(now, now);
                 },
               ),
               ChoiceChip(
@@ -101,7 +90,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                 selected: false,
                 onSelected: (_) {
                   final now = DateTime.now();
-                  _setRange(now.subtract(const Duration(days: 6)), now);
+                  _vm.setRange(now.subtract(const Duration(days: 6)), now);
                 },
               ),
               ChoiceChip(
@@ -109,13 +98,13 @@ class _ReportsScreenState extends State<ReportsScreen>
                 selected: false,
                 onSelected: (_) {
                   final now = DateTime.now();
-                  _setRange(DateTime(now.year, now.month, 1), now);
+                  _vm.setRange(DateTime(now.year, now.month, 1), now);
                 },
               ),
               OutlinedButton.icon(
                 onPressed: _pickRange,
                 icon: const Icon(Icons.date_range_outlined),
-                label: Text(_rangeLabel),
+                label: Text(_vm.rangeLabel),
               ),
             ],
           ),
@@ -126,13 +115,13 @@ class _ReportsScreenState extends State<ReportsScreen>
             controller: _tabs,
             isScrollable: true,
             tabAlignment: TabAlignment.start,
-            tabs: const [
-              Tab(text: 'Resumen'),
-              Tab(text: 'Productos'),
-              Tab(text: 'Inventario'),
-              Tab(text: 'Caja'),
-              Tab(text: 'Cartera'),
-              Tab(text: 'Compras'),
+            tabs: [
+              if (_vm.canFinancial) const Tab(text: 'Resumen'),
+              const Tab(text: 'Productos'),
+              const Tab(text: 'Inventario'),
+              if (_vm.canFinancial) const Tab(text: 'Caja'),
+              if (_vm.canFinancial) const Tab(text: 'Cartera'),
+              if (_vm.canFinancial) const Tab(text: 'Compras'),
             ],
           ),
         ),
@@ -140,82 +129,52 @@ class _ReportsScreenState extends State<ReportsScreen>
           child: TabBarView(
             controller: _tabs,
             children: [
-              _SummaryTab(
-                key: ValueKey('summary-$_rangeKey'),
-                repository: _repository,
-                isDemo: widget.isDemo,
-                from: _from,
-                to: _to,
-              ),
+              if (_vm.canFinancial)
+                _SummaryTab(
+                  key: ValueKey('summary-${_vm.rangeKey}'),
+                  viewModel: _vm,
+                ),
               _ProductsTab(
-                key: ValueKey('products-$_rangeKey'),
-                repository: _repository,
-                isDemo: widget.isDemo,
-                from: _from,
-                to: _to,
+                key: ValueKey('products-${_vm.rangeKey}'),
+                viewModel: _vm,
               ),
-              _InventoryTab(repository: _repository, isDemo: widget.isDemo),
-              _CashTab(
-                key: ValueKey('cash-$_rangeKey'),
-                repository: _repository,
-                isDemo: widget.isDemo,
-                from: _from,
-                to: _to,
-              ),
-              _ReceivablesTab(repository: _repository, isDemo: widget.isDemo),
-              _PurchasesTab(
-                key: ValueKey('purchases-$_rangeKey'),
-                repository: _repository,
-                isDemo: widget.isDemo,
-                from: _from,
-                to: _to,
-              ),
+              _InventoryTab(viewModel: _vm),
+              if (_vm.canFinancial)
+                _CashTab(key: ValueKey('cash-${_vm.rangeKey}'), viewModel: _vm),
+              if (_vm.canFinancial) _ReceivablesTab(viewModel: _vm),
+              if (_vm.canFinancial)
+                _PurchasesTab(
+                  key: ValueKey('purchases-${_vm.rangeKey}'),
+                  viewModel: _vm,
+                ),
             ],
           ),
         ),
       ],
     );
   }
-
-  bool get _isToday {
-    final now = DateTime.now();
-    return _from.year == now.year &&
-        _from.month == now.month &&
-        _from.day == now.day &&
-        _to.year == now.year &&
-        _to.month == now.month &&
-        _to.day == now.day;
-  }
 }
 
 class _SummaryTab extends StatefulWidget {
-  const _SummaryTab({
-    required this.repository,
-    required this.isDemo,
-    required this.from,
-    required this.to,
-    super.key,
-  });
+  const _SummaryTab({required this.viewModel, super.key});
 
-  final ReportsRepository repository;
-  final bool isDemo;
-  final DateTime from;
-  final DateTime to;
+  final ReportsViewModel viewModel;
 
   @override
   State<_SummaryTab> createState() => _SummaryTabState();
 }
 
 class _SummaryTabState extends State<_SummaryTab> {
-  SalesSummaryReport? _summary;
-  bool _loading = true;
-  String? _error;
   GraphifyController? _chart;
+
+  ReportsViewModel get _vm => widget.viewModel;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _vm.loadSummary();
+    });
   }
 
   @override
@@ -224,40 +183,7 @@ class _SummaryTabState extends State<_SummaryTab> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _summary = demoSalesSummary;
-        _loading = false;
-      });
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final summary = await widget.repository.fetchSummary(
-        widget.from,
-        widget.to,
-      );
-      if (!mounted) return;
-      setState(() {
-        _summary = summary;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
-  }
-
-  Map<String, dynamic> _chartOptions() {
-    final summary = _summary!;
+  Map<String, dynamic> _chartOptions(SalesSummaryReport summary) {
     return {
       'backgroundColor': 'transparent',
       'tooltip': {'trigger': 'axis'},
@@ -314,11 +240,17 @@ class _SummaryTabState extends State<_SummaryTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
-      return _ErrorState(message: _error!, onRetry: _load);
+    if (_vm.isLoading(ReportTab.summary)) {
+      return const Center(child: CircularProgressIndicator());
     }
-    final summary = _summary!;
+    final error = _vm.errorFor(ReportTab.summary);
+    if (error != null) {
+      return _ErrorState(message: error, onRetry: _vm.loadSummary);
+    }
+    final summary = _vm.summary;
+    if (summary == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -327,14 +259,14 @@ class _SummaryTabState extends State<_SummaryTab> {
             padding: const EdgeInsets.all(16),
             child: Column(
               children: [
-                if (widget.isDemo)
+                if (_vm.isDemo)
                   _DemoBars(summary: summary)
                 else ...[
                   SizedBox(
                     height: 250,
                     child: GraphifyView(
                       controller: _chart ??= GraphifyController(),
-                      initialOptions: _chartOptions(),
+                      initialOptions: _chartOptions(summary),
                     ),
                   ),
                 ],
@@ -439,81 +371,46 @@ class _DemoBars extends StatelessWidget {
 }
 
 class _ProductsTab extends StatefulWidget {
-  const _ProductsTab({
-    required this.repository,
-    required this.isDemo,
-    required this.from,
-    required this.to,
-    super.key,
-  });
+  const _ProductsTab({required this.viewModel, super.key});
 
-  final ReportsRepository repository;
-  final bool isDemo;
-  final DateTime from;
-  final DateTime to;
+  final ReportsViewModel viewModel;
 
   @override
   State<_ProductsTab> createState() => _ProductsTabState();
 }
 
 class _ProductsTabState extends State<_ProductsTab> {
-  List<ProductReportRow> _rows = const <ProductReportRow>[];
-  bool _loading = true;
-  String? _error;
+  ReportsViewModel get _vm => widget.viewModel;
 
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _rows = demoProductReport;
-        _loading = false;
-      });
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _error = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _vm.loadProducts();
     });
-    try {
-      final rows = await widget.repository.fetchProducts(
-        widget.from,
-        widget.to,
-      );
-      if (!mounted) return;
-      setState(() {
-        _rows = rows;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) return _ErrorState(message: _error!, onRetry: _load);
-    if (_rows.isEmpty) {
+    if (_vm.isLoading(ReportTab.products)) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final error = _vm.errorFor(ReportTab.products);
+    if (error != null) {
+      return _ErrorState(message: error, onRetry: _vm.loadProducts);
+    }
+    final rows = _vm.products;
+    if (rows.isEmpty) {
       return const Center(
         child: Text('No hay ventas de productos en el periodo.'),
       );
     }
     return ListView.separated(
       padding: const EdgeInsets.all(16),
-      itemCount: _rows.length,
+      itemCount: rows.length,
       separatorBuilder: (_, _) => const SizedBox(height: 6),
       itemBuilder: (context, index) {
-        final row = _rows[index];
+        final row = rows[index];
         return Card(
           child: ListTile(
             title: Text(
@@ -546,60 +443,38 @@ class _ProductsTabState extends State<_ProductsTab> {
 }
 
 class _InventoryTab extends StatefulWidget {
-  const _InventoryTab({required this.repository, required this.isDemo});
+  const _InventoryTab({required this.viewModel});
 
-  final ReportsRepository repository;
-  final bool isDemo;
+  final ReportsViewModel viewModel;
 
   @override
   State<_InventoryTab> createState() => _InventoryTabState();
 }
 
 class _InventoryTabState extends State<_InventoryTab> {
-  InventoryReport? _report;
-  bool _loading = true;
-  String? _error;
+  ReportsViewModel get _vm => widget.viewModel;
 
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _report = demoInventoryReport;
-        _loading = false;
-      });
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _error = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _vm.loadInventory();
     });
-    try {
-      final report = await widget.repository.fetchInventory();
-      if (!mounted) return;
-      setState(() {
-        _report = report;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) return _ErrorState(message: _error!, onRetry: _load);
-    final report = _report!;
+    if (_vm.isLoading(ReportTab.inventory)) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final error = _vm.errorFor(ReportTab.inventory);
+    if (error != null) {
+      return _ErrorState(message: error, onRetry: _vm.loadInventory);
+    }
+    final report = _vm.inventory;
+    if (report == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -622,68 +497,38 @@ class _InventoryTabState extends State<_InventoryTab> {
 }
 
 class _CashTab extends StatefulWidget {
-  const _CashTab({
-    required this.repository,
-    required this.isDemo,
-    required this.from,
-    required this.to,
-    super.key,
-  });
+  const _CashTab({required this.viewModel, super.key});
 
-  final ReportsRepository repository;
-  final bool isDemo;
-  final DateTime from;
-  final DateTime to;
+  final ReportsViewModel viewModel;
 
   @override
   State<_CashTab> createState() => _CashTabState();
 }
 
 class _CashTabState extends State<_CashTab> {
-  CashReport? _report;
-  bool _loading = true;
-  String? _error;
+  ReportsViewModel get _vm => widget.viewModel;
 
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _report = demoCashReport;
-        _loading = false;
-      });
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _error = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _vm.loadCash();
     });
-    try {
-      final report = await widget.repository.fetchCash(widget.from, widget.to);
-      if (!mounted) return;
-      setState(() {
-        _report = report;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) return _ErrorState(message: _error!, onRetry: _load);
-    final report = _report!;
+    if (_vm.isLoading(ReportTab.cash)) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final error = _vm.errorFor(ReportTab.cash);
+    if (error != null) {
+      return _ErrorState(message: error, onRetry: _vm.loadCash);
+    }
+    final report = _vm.cash;
+    if (report == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -704,60 +549,38 @@ class _CashTabState extends State<_CashTab> {
 }
 
 class _ReceivablesTab extends StatefulWidget {
-  const _ReceivablesTab({required this.repository, required this.isDemo});
+  const _ReceivablesTab({required this.viewModel});
 
-  final ReportsRepository repository;
-  final bool isDemo;
+  final ReportsViewModel viewModel;
 
   @override
   State<_ReceivablesTab> createState() => _ReceivablesTabState();
 }
 
 class _ReceivablesTabState extends State<_ReceivablesTab> {
-  ReceivablesReport? _report;
-  bool _loading = true;
-  String? _error;
+  ReportsViewModel get _vm => widget.viewModel;
 
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _report = demoReceivablesReport;
-        _loading = false;
-      });
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _error = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _vm.loadReceivables();
     });
-    try {
-      final report = await widget.repository.fetchReceivables();
-      if (!mounted) return;
-      setState(() {
-        _report = report;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) return _ErrorState(message: _error!, onRetry: _load);
-    final report = _report!;
+    if (_vm.isLoading(ReportTab.receivables)) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final error = _vm.errorFor(ReportTab.receivables);
+    if (error != null) {
+      return _ErrorState(message: error, onRetry: _vm.loadReceivables);
+    }
+    final report = _vm.receivables;
+    if (report == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -781,71 +604,38 @@ class _ReceivablesTabState extends State<_ReceivablesTab> {
 }
 
 class _PurchasesTab extends StatefulWidget {
-  const _PurchasesTab({
-    required this.repository,
-    required this.isDemo,
-    required this.from,
-    required this.to,
-    super.key,
-  });
+  const _PurchasesTab({required this.viewModel, super.key});
 
-  final ReportsRepository repository;
-  final bool isDemo;
-  final DateTime from;
-  final DateTime to;
+  final ReportsViewModel viewModel;
 
   @override
   State<_PurchasesTab> createState() => _PurchasesTabState();
 }
 
 class _PurchasesTabState extends State<_PurchasesTab> {
-  PurchasesReport? _report;
-  bool _loading = true;
-  String? _error;
+  ReportsViewModel get _vm => widget.viewModel;
 
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    if (widget.isDemo) {
-      if (!mounted) return;
-      setState(() {
-        _report = demoPurchasesReport;
-        _loading = false;
-      });
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _error = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _vm.loadPurchases();
     });
-    try {
-      final report = await widget.repository.fetchPurchases(
-        widget.from,
-        widget.to,
-      );
-      if (!mounted) return;
-      setState(() {
-        _report = report;
-        _loading = false;
-      });
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _loading = false;
-      });
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) return _ErrorState(message: _error!, onRetry: _load);
-    final report = _report!;
+    if (_vm.isLoading(ReportTab.purchases)) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final error = _vm.errorFor(ReportTab.purchases);
+    if (error != null) {
+      return _ErrorState(message: error, onRetry: _vm.loadPurchases);
+    }
+    final report = _vm.purchases;
+    if (report == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [

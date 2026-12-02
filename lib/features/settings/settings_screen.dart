@@ -4,6 +4,7 @@ import '../../app/posly_theme.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../shared/posly_ui.dart';
 import '../offline/offline_sync_service.dart';
+import 'viewmodels/settings_view_model.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -26,25 +27,44 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  bool _syncing = false;
+  late final SettingsViewModel _vm;
 
-  Future<void> _syncNow() async {
-    final offline = widget.offline;
-    if (offline == null || _syncing) return;
+  @override
+  void initState() {
+    super.initState();
+    _vm = SettingsViewModel(
+      auth: widget.auth,
+      isDarkMode: widget.isDarkMode,
+      onToggleTheme: widget.onToggleTheme,
+      onOpenSync: widget.onOpenSync,
+      offline: widget.offline,
+    );
+  }
 
-    setState(() => _syncing = true);
-    try {
-      await offline.flush();
-      await offline.refreshCounts();
-    } finally {
-      if (mounted) setState(() => _syncing = false);
+  @override
+  void didUpdateWidget(SettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isDarkMode != widget.isDarkMode) {
+      _vm.updateTheme(widget.isDarkMode);
     }
   }
 
   @override
+  void dispose() {
+    _vm.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     final theme = Theme.of(context);
-    final offline = widget.offline;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
@@ -65,8 +85,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Material(
             color: Colors.transparent,
             child: SwitchListTile.adaptive(
-              value: widget.isDarkMode,
-              onChanged: (_) => widget.onToggleTheme(),
+              value: _vm.isDarkMode,
+              onChanged: (_) => _vm.toggleTheme(),
               secondary: Container(
                 width: 38,
                 height: 38,
@@ -75,7 +95,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Icon(
-                  widget.isDarkMode
+                  _vm.isDarkMode
                       ? Icons.dark_mode_rounded
                       : Icons.light_mode_rounded,
                   size: 20,
@@ -84,7 +104,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               title: const Text('Modo oscuro'),
               subtitle: Text(
-                widget.isDarkMode
+                _vm.isDarkMode
                     ? 'Interfaz oscura activa'
                     : 'Interfaz clara activa',
               ),
@@ -97,84 +117,70 @@ class _SettingsScreenState extends State<SettingsScreen> {
           subtitle: 'Cola offline, conflictos y estado de conexión.',
         ),
         const SizedBox(height: 8),
-        if (offline == null)
+        if (!_vm.hasOffline)
           const PoslyEmptyState(
             icon: Icons.cloud_off_rounded,
             title: 'Sincronización no disponible',
             message: 'Inicia sesión con conexión para habilitar la cola.',
           )
         else
-          ValueListenableBuilder<bool>(
-            valueListenable: offline.online,
-            builder: (context, online, _) {
-              return ValueListenableBuilder<int>(
-                valueListenable: offline.pendingCount,
-                builder: (context, pending, _) {
-                  return PoslyPanel(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            PoslyStatusBadge(
-                              label: online ? 'En línea' : 'Sin conexión',
-                              tone: online
-                                  ? PoslyTone.success
-                                  : PoslyTone.warning,
-                            ),
-                            const Spacer(),
-                            Text(
-                              '$pending pendientes',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          pending == 0
-                              ? 'No hay operaciones pendientes de enviar.'
-                              : 'Hay $pending operaciones guardadas en este dispositivo.',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: online && !_syncing
-                                    ? _syncNow
-                                    : null,
-                                icon: _syncing
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: PoslyColors.white,
-                                        ),
-                                      )
-                                    : const Icon(Icons.sync_rounded, size: 18),
-                                label: Text(
-                                  _syncing
-                                      ? 'Sincronizando…'
-                                      : 'Sincronizar ahora',
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: widget.onOpenSync,
-                          icon: const Icon(Icons.cloud_queue_rounded, size: 18),
-                          label: const Text('Ver cola y conflictos'),
-                        ),
-                      ],
+          PoslyPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    PoslyStatusBadge(
+                      label: _vm.online ? 'En línea' : 'Sin conexión',
+                      tone: _vm.online ? PoslyTone.success : PoslyTone.warning,
                     ),
-                  );
-                },
-              );
-            },
+                    const Spacer(),
+                    Text(
+                      '${_vm.pending} pendientes',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  _vm.pending == 0
+                      ? 'No hay operaciones pendientes de enviar.'
+                      : 'Hay ${_vm.pending} operaciones guardadas en este dispositivo.',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _vm.online && !_vm.syncing
+                            ? _vm.syncNow
+                            : null,
+                        icon: _vm.syncing
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: PoslyColors.white,
+                                ),
+                              )
+                            : const Icon(Icons.sync_rounded, size: 18),
+                        label: Text(
+                          _vm.syncing ? 'Sincronizando…' : 'Sincronizar ahora',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _vm.openSync,
+                  icon: const Icon(Icons.cloud_queue_rounded, size: 18),
+                  label: const Text('Ver cola y conflictos'),
+                ),
+              ],
+            ),
           ),
         const SizedBox(height: 22),
         const PoslySectionHeader(title: 'Cuenta'),
@@ -186,7 +192,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 radius: 20,
                 backgroundColor: PoslyColors.turquoise.withValues(alpha: 0.16),
                 child: Text(
-                  _initials(widget.auth.userName),
+                  _vm.initials,
                   style: const TextStyle(
                     color: PoslyColors.navy,
                     fontWeight: FontWeight.w800,
@@ -199,21 +205,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      widget.auth.userName ?? 'Usuario',
-                      style: theme.textTheme.titleSmall,
-                    ),
+                    Text(_vm.userName, style: theme.textTheme.titleSmall),
                     const SizedBox(height: 2),
-                    Text(
-                      widget.auth.contextLabel,
-                      style: theme.textTheme.bodySmall,
-                    ),
+                    Text(_vm.contextLabel, style: theme.textTheme.bodySmall),
                   ],
                 ),
               ),
               IconButton(
                 tooltip: 'Cerrar sesión',
-                onPressed: widget.auth.logout,
+                onPressed: _vm.logout,
                 icon: const Icon(Icons.logout_rounded),
               ),
             ],
@@ -225,14 +225,5 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ],
     );
-  }
-
-  String _initials(String? name) {
-    final value = name?.trim();
-    if (value == null || value.isEmpty) return 'P';
-    final parts = value.split(RegExp(r'\s+'));
-    return parts.length == 1
-        ? parts.first.substring(0, 1).toUpperCase()
-        : '${parts.first[0]}${parts.last[0]}'.toUpperCase();
   }
 }

@@ -10,6 +10,10 @@ class AuthController extends ChangeNotifier {
 
   final AuthGateway _gateway;
 
+  /// Se invoca una sola vez por evento cuando se cierra la sesión local
+  /// (logout o 401), para borrar los datos sensibles guardados offline.
+  Future<void> Function()? onSessionCleared;
+
   bool isInitializing = true;
   bool isBusy = false;
   bool isAuthenticated = false;
@@ -117,16 +121,19 @@ class AuthController extends ChangeNotifier {
       _gateway.branchesForBusiness(businessId);
 
   Future<void> logout() async {
+    final hadSession = isAuthenticated || isDemo;
     if (isDemo) {
       isDemo = false;
       _setSession(null);
       errorMessage = null;
       notifyListeners();
+      if (hadSession) await _notifySessionCleared();
       return;
     }
     _setSession(null);
     errorMessage = null;
     notifyListeners();
+    if (hadSession) await _notifySessionCleared();
     try {
       await _gateway.logout();
     } on ApiException catch (error) {
@@ -144,6 +151,17 @@ class AuthController extends ChangeNotifier {
     isDemo = false;
     errorMessage = 'Tu sesión expiró. Inicia sesión de nuevo.';
     notifyListeners();
+    unawaited(_notifySessionCleared());
+  }
+
+  Future<void> _notifySessionCleared() async {
+    final callback = onSessionCleared;
+    if (callback == null) return;
+    try {
+      await callback();
+    } catch (_) {
+      // La limpieza local no debe impedir que la sesión se cierre.
+    }
   }
 
   Future<bool> _run(Future<void> Function() action) async {

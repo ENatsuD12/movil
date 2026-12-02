@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono adaptativo de PoSly (Android 8.0 / API 26+).
+     Lienzo de 108dp; el sistema recorta la capa foreground a la mascara del
+     launcher. El arte se limita al 60% central para caber en la zona segura
+     (circulo de 66dp). Ver docs/ICONOS.md. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>
